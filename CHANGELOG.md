@@ -1,0 +1,38 @@
+# Changelog
+
+## 0.1.4
+
+- 融合上游 Tela H3 Studio 0.3.7 的真彩预览、素材引用、专业工作区和模型能力。
+- 保留 SkyHowl 界面、画幅、配置目录和 GitHub 更新入口。
+- 换人模式统一为三列双行，兼顾新手与专业工作区。
+- 启动器优先从相邻目录选择 Tela 0.4.27 和便携 Python，也支持手动指定引擎。
+
+## 0.1.3
+
+- 采用橙白黑主色、STS 字标和图标式创作导航。顶栏完整显示显卡、Tela 版本和内存余量。
+- 设置增加单行 GitHub 正式版本检查。
+- 完整包提供就地更新脚本，备份应用文件，保留配置、作品、模型与引擎。
+
+## 0.1.2 — 开发候选
+
+- 视频生成及换人增加 21:9、9:21，保持精确画幅与 32 像素网格。
+- 最近作品用完整构图缩略图，不再按固定横框裁剪。
+
+## 0.1.1 — 开发候选
+
+- 以已验证的 UI 候选为基础，后端记录任务经过时间，底部显示已用及最终总用时。
+
+## 0.2.0 — 2026-12-05
+
+- Adopt SkyHowl Tela Studio as the full application name.
+- Streamline the desktop workbench, inspector and task dock.
+- Add shared playback and seeking for side-by-side and curtain comparisons.
+- Use port 18770 for parallel candidate verification.
+
+## 0.1.0 — 2026-12-05
+
+Based on Tela H3 Studio 0.3.3 by Shawll (panxxpan). See LICENSE.
+
+- studio/app.py: SkyHowl identity/version; external engine path; isolated model environment/cache and preferred port; swap MP4 encoder preflight and actual duration metadata.
+- studio/static/index.html: SkyHowl workspace layout, docked task log, visible primary action, source preview and trial range.
+- Added separate SkyHowl launcher, application guide and release packager. Original launcher retained as upstream reference.
