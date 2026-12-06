@@ -28,7 +28,7 @@ The release contains the application code. The Tela engine, CUDA runtime, and mo
 Extract the SkyHowl release archive and the official Tela Windows archive into a common parent folder:
 
 ```text
-D:\AI_soft\SkyHowl-Tela-Studio\          Parent folder you create
+D:\SkyHowl-Tela-Studio\          Parent folder you create
 ├── SkyHowl-Tela-Studio-0.1.4\           Extracted SkyHowl release ZIP
 │   ├── studio\                        Application and UI files
 │   ├── 启动 SkyHowl Tela.cmd            Start the app

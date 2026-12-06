@@ -25,10 +25,10 @@ SkyHowl Tela Studio 基于 Shawll（panxxpan）的 Tela Studio 0.3.3，融合原
 
 ### 目录结构
 
-把 SkyHowl 完整包和 Tela 官方引擎解压到同一个父目录下。下面以 Windows 的 `D:\AI_soft\SkyHowl-Tela-Studio\` 为例：
+把 SkyHowl 完整包和 Tela 官方引擎解压到同一个父目录下。下面以 Windows 的 `D:\SkyHowl-Tela-Studio\` 为例：
 
 ```text
-D:\AI_soft\SkyHowl-Tela-Studio\          自建的父目录
+D:\SkyHowl-Tela-Studio\          自建的父目录
 ├── SkyHowl-Tela-Studio-0.1.4\           SkyHowl 发布 ZIP 解压后
 │   ├── studio\                        应用代码和界面资源
 │   ├── 启动 SkyHowl Tela.cmd            双击启动
