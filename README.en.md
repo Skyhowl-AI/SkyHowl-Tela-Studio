@@ -18,10 +18,29 @@ The release contains the application code. The Tela engine, CUDA runtime, and mo
 ## Install and update
 
 1. Download and extract the full ZIP from GitHub Releases.
-2. Extract the official Tela package into the app folder, with `bin/tela.exe` alongside `studio/`, or set `SKYHOWL_TELA_EXE` to an existing Tela executable. Use an FFmpeg build with `libx264`.
+2. Extract the official Tela Windows archive using the layout below. Use an FFmpeg build with `libx264`.
 3. Launch **启动 SkyHowl Tela.cmd**. Keep the background console open while using the app.
 4. Open **Model Manager** to select existing ComfyUI models or download the required H3 weights.
 5. To update, let your tasks finish and close Studio. Extract the new ZIP to a separate folder, run **Update SkyHowl.cmd**, and enter the current installation path. See [update and recovery instructions](./SKYHOWL.md#就地更新).
+
+### Directory layout
+
+Extract the SkyHowl release archive and the official Tela Windows archive into a common parent folder:
+
+```text
+D:\AI_soft\SkyHowl-Tela-Studio\          Parent folder you create
+├── SkyHowl-Tela-Studio-0.1.4\           Extracted SkyHowl release ZIP
+│   ├── studio\                        Application and UI files
+│   ├── 启动 SkyHowl Tela.cmd            Start the app
+│   ├── Update SkyHowl.cmd              Update an existing installation
+│   ├── studio_config.json              Created when settings are saved
+│   └── outputs\                       Created at runtime for generated media
+└── Tela-v0.4.27\                       Extracted official Tela Windows archive
+    └── bin\
+        └── tela.exe
+```
+
+The launcher checks the sibling engine folder first. You can also extract the official engine into the app folder with `bin\tela.exe` alongside `studio\`, or point `SKYHOWL_TELA_EXE` to an existing executable. Set up FFmpeg and the H3 models separately. Model Manager can reuse an existing ComfyUI models directory.
 
 ## Key Features
 

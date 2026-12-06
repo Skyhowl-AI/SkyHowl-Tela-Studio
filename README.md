@@ -18,10 +18,29 @@ SkyHowl Tela Studio 基于 Shawll（panxxpan）的 Tela Studio 0.3.3，融合原
 ## 安装与更新
 
 1. 下载并解压 GitHub Releases 的完整 ZIP。
-2. 将官方 Tela 包解压到应用目录，使 `bin/tela.exe` 与 `studio/` 同级。也可通过 `SKYHOWL_TELA_EXE` 指向现有的 Tela 可执行文件。准备含 `libx264` 的 FFmpeg。
+2. 下载官方 Tela Windows 引擎包，按下方目录树解压。准备含 `libx264` 的 FFmpeg。
 3. 双击 **启动 SkyHowl Tela.cmd**，使用期间保持后台窗口开启。
 4. 打开「模型管家」，关联已有 ComfyUI 模型目录或按需下载 H3 模型。
 5. 已有用户请等待任务结束并关闭 Studio，在另一个目录解压新版 ZIP，运行其中的 **Update SkyHowl.cmd**，输入原安装目录。详见 [升级和回退说明](./SKYHOWL.md#就地更新)。
+
+### 目录结构
+
+把 SkyHowl 完整包和 Tela 官方引擎解压到同一个父目录下。下面以 Windows 的 `D:\AI_soft\SkyHowl-Tela-Studio\` 为例：
+
+```text
+D:\AI_soft\SkyHowl-Tela-Studio\          自建的父目录
+├── SkyHowl-Tela-Studio-0.1.4\           SkyHowl 发布 ZIP 解压后
+│   ├── studio\                        应用代码和界面资源
+│   ├── 启动 SkyHowl Tela.cmd            双击启动
+│   ├── Update SkyHowl.cmd              已安装用户的更新入口
+│   ├── studio_config.json              使用后生成的配置
+│   └── outputs\                       运行时生成，用来存放作品
+└── Tela-v0.4.27\                       Tela 官方 Windows 引擎包解压后
+    └── bin\
+        └── tela.exe
+```
+
+启动脚本在该布局下优先从相邻目录查找引擎。也可以把官方引擎解压到应用目录，使 `bin\tela.exe` 与 `studio\` 同级，或用 `SKYHOWL_TELA_EXE` 指向其他位置。FFmpeg 和 H3 模型单独准备，已有 ComfyUI 模型可直接在模型管家关联。
 
 ## 主要功能
 
