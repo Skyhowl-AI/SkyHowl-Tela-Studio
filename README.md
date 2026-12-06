@@ -6,6 +6,10 @@ SkyHowl Tela Studio 基于 Shawll（panxxpan）的 Tela Studio 0.3.3，融合原
 
 发布包包含应用代码。Tela 引擎、CUDA 运行库和模型权重需另行准备。
 
+## 界面预览
+
+![SkyHowl Tela Studio 的视频生成专业模式](./docs/screenshots/skyhowl-studio-pro.png)
+
 ## 需要准备什么
 
 - Windows 10 或 11，NVIDIA 显卡，显存 6GB 起步。tela 的预编译包面向 sm_86、sm_89、sm_120 三种架构（RTX 30、40、50 系），能否运行以 [tela 的说明](https://github.com/sfumato-ai/tela) 为准。

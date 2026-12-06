@@ -6,6 +6,10 @@ SkyHowl Tela Studio builds on Tela Studio 0.3.3 by Shawll (panxxpan). It integra
 
 The release contains the application code. The Tela engine, CUDA runtime, and model weights are distributed separately.
 
+## Interface preview
+
+![SkyHowl Tela Studio video generation in Pro Mode](./docs/screenshots/skyhowl-studio-pro.png)
+
 ## Requirements
 
 - Windows 10 or 11 with an NVIDIA GPU (6 GB VRAM minimum). Prebuilt tela binaries target `sm_86`, `sm_89`, and `sm_120` (RTX 30, 40, and 50 series).
