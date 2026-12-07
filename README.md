@@ -1,4 +1,4 @@
-# SkyHowl Tela Studio v0.1.6
+# SkyHowl Tela Studio v0.1.7
 
 从 v0.1.6 起，可在「设置 → 检查更新 → 立即更新」完成后续升级。程序自动下载、校验、备份、重启并刷新页面；运行任务期间不能更新。v0.1.5 及更早版本需先用下述脚本升级一次。
 
@@ -35,7 +35,7 @@ SkyHowl Tela Studio 基于 Shawll（panxxpan）的 Tela Studio 0.3.3，融合原
 
 ```text
 D:\SkyHowl-Tela-Studio\          自建的父目录
-├── SkyHowl-Tela-Studio-0.1.6\           SkyHowl 发布 ZIP 解压后
+├── SkyHowl-Tela-Studio-0.1.7\           SkyHowl 发布 ZIP 解压后
 │   ├── studio\                        应用代码和界面资源
 │   ├── 启动 SkyHowl Tela.cmd            双击启动
 │   ├── Update SkyHowl.cmd              已安装用户的更新入口

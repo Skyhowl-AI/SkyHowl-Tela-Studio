@@ -51,7 +51,7 @@ from studio.model_registry import (
     inspect_text_encoder_header,
     scan_models_directory,
 )
-STUDIO_VERSION = "0.1.6"
+STUDIO_VERSION = "0.1.7"
 APP_NAME = "SkyHowl Tela Studio"
 RECOMMENDED_TELA_VERSION = "0.4.21"
 BEST_TELA_VERSION = "0.4.27"
@@ -4888,7 +4888,15 @@ def _prepare_studio_update(token):
         time.sleep(.5)
         _UVICORN_SERVER.should_exit = True
     except Exception as error:
-        auto_update.write_status(UPDATE_STATE, phase="error", message="更新失败，旧版保留：" + str(error), job=token)
+        if isinstance(error, requests.Timeout):
+            reason = "连接更新服务器超时，请重试"
+        elif isinstance(error, requests.RequestException):
+            reason = "无法下载更新，请检查网络后重试"
+        elif isinstance(error, (ValueError, RuntimeError)):
+            reason = str(error)
+        else:
+            reason = "无法完成更新，请重试或手动下载"
+        auto_update.write_status(UPDATE_STATE, phase="error", message="旧版已保留。" + reason, detail=str(error), job=token)
         UPDATE_BUSY.clear()
 
 

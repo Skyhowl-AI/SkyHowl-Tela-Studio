@@ -46,9 +46,9 @@ def download(url, destination, limit, progress=None):
     # Only GitHub release assets and its download CDN, checked at every redirect.
     for _ in range(6):
         parsed = urlparse(url)
-        if parsed.scheme != 'https' or parsed.username or parsed.password or parsed.port not in (None, 443) or parsed.hostname not in {'github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com'}:
+        if parsed.scheme != 'https' or parsed.username or parsed.password or parsed.port not in (None, 443) or parsed.hostname not in {'api.github.com', 'github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com'}:
             raise ValueError('更新下载地址不受信任')
-        with requests.get(url, stream=True, timeout=(5, 30), allow_redirects=False) as response:
+        with requests.get(url, headers={'Accept': 'application/octet-stream'}, stream=True, timeout=(8, 30), allow_redirects=False) as response:
             if response.status_code in (301, 302, 303, 307, 308):
                 url = response.headers['Location']
                 continue
@@ -85,8 +85,13 @@ def stage_release(repo, current, work, progress):
         if asset_name not in assets or assets[asset_name].get('browser_download_url') != prefix + asset_name:
             raise ValueError('正式包或校验文件缺失')
     archive, checksum = work / name, work / (name + '.sha256')
-    download(prefix + name + '.sha256', checksum, 4096)
-    download(prefix + name, archive, MAX_ARCHIVE, progress)
+    def asset_url(asset_name):
+        asset_id = assets[asset_name].get('id')
+        if not isinstance(asset_id, int) or asset_id <= 0:
+            raise ValueError('GitHub 资产编号不正确')
+        return f'https://api.github.com/repos/{repo}/releases/assets/{asset_id}'
+    download(asset_url(name + '.sha256'), checksum, 4096)
+    download(asset_url(name), archive, MAX_ARCHIVE, progress)
     check = checksum.read_text('utf8').strip().split()
     if len(check) != 2 or check[1].lstrip('*') != name or not re.fullmatch(r'[a-fA-F0-9]{64}', check[0]):
         raise ValueError('校验文件格式不正确')
