@@ -650,7 +650,7 @@
 <header class="topbar">
   <div class="top-l">
     <img src="/static/skyhowl-mark.svg?sts=2" alt="" width="40" height="24" />
-    <span class="brand">SkyHowl Tela Studio <span class="ver-tag mono" id="verTag">v0.1.7</span></span>
+    <span class="brand">SkyHowl Tela Studio <span class="ver-tag mono" id="verTag">v0.1.8</span></span>
     <button class="gpu-chip" onclick="openModal('modelsModal')">
       <span class="dot" id="topDot"></span>
       <span id="topGpuTxt">正在检测显卡与内存...</span>
@@ -2126,6 +2126,15 @@
         <a id="studioUpdateLink" target="_blank" rel="noopener noreferrer" hidden>打开 GitHub 下载页</a>
         <pre id="studioUpdateNotes" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:10rem;overflow:auto;" hidden></pre>
       </section>
+      <section>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <strong>Tela 引擎</strong>
+          <span id="engineUpdateStatus" class="sub" role="status"></span>
+          <button class="btn btn-sm" onclick="checkEngineUpdate()">检查引擎更新</button>
+          <button class="btn btn-sm hidden" id="engineInstall" onclick="applyEngineUpdate(false)">更新引擎</button>
+          <button class="btn btn-sm hidden" id="engineRollback" onclick="applyEngineUpdate(true)">恢复原引擎</button>
+        </div>
+      </section>
       <div>
         <div class="lbl">模型目录 (TELA_MODELS)</div>
         <div style="display:flex;gap:7px;">
@@ -2447,6 +2456,32 @@ async function resumeStudioUpdate() {
   } catch (error) { document.getElementById('studioUpdateStatus').textContent = error.message; }
 }
 window.addEventListener('load', resumeStudioUpdate);
+
+async function checkEngineUpdate() {
+  const status = document.getElementById('engineUpdateStatus');
+  const install = document.getElementById('engineInstall');
+  const rollback = document.getElementById('engineRollback');
+  install.classList.add('hidden');
+  rollback.classList.add('hidden');
+  status.textContent = '正在检查…';
+  try {
+    const data = await apiJson('/api/tela-engine-update');
+    status.textContent = !data.supported ? '仅支持 Windows' : data.available
+      ? data.current + ' → ' + data.latest : data.current + ' 已是最新版本';
+    install.classList.toggle('hidden', !data.available);
+    rollback.classList.toggle('hidden', !data.rollback);
+  } catch (error) { status.textContent = error.message; }
+}
+
+async function applyEngineUpdate(rollback) {
+  try {
+    await apiJson('/api/tela-engine-update?rollback=' + rollback, {
+      method: 'POST', headers: {'X-SkyHowl-Update': '1'}
+    });
+    closeModal('settingsModal');
+    startTaskWatch();
+  } catch (error) { document.getElementById('engineUpdateStatus').textContent = error.message; }
+}
 
 async function apiJson(url, opts = {}) {
   const resp = await fetch(url, {

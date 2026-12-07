@@ -1,4 +1,4 @@
-# SkyHowl Tela Studio v0.1.7
+# SkyHowl Tela Studio v0.1.8
 
 From v0.1.6 onward, use Settings → Check Update → Update Now. Studio downloads, verifies, backs up, restarts and reloads automatically. Finish active tasks first. v0.1.5 and older require one manual upgrade using the script below.
 
@@ -35,13 +35,13 @@ Extract the SkyHowl release archive and the official Tela Windows archive into a
 
 ```text
 D:\SkyHowl-Tela-Studio\          Parent folder you create
-├── SkyHowl-Tela-Studio-0.1.7\           Extracted SkyHowl release ZIP
+├── SkyHowl-Tela-Studio-0.1.8\           Extracted SkyHowl release ZIP
 │   ├── studio\                        Application and UI files
 │   ├── 启动 SkyHowl Tela.cmd            Start the app
 │   ├── Update SkyHowl.cmd              Update an existing installation
 │   ├── studio_config.json              Created when settings are saved
 │   └── outputs\                       Created at runtime for generated media
-└── Tela-v0.4.27\                       Extracted official Tela Windows archive
+└── Tela-v0.5.1\                       Extracted official Tela Windows archive
     └── bin\
         └── tela.exe
 ```

@@ -42,7 +42,7 @@ def release_info(repo):
     return data
 
 
-def download(url, destination, limit, progress=None):
+def download(url, destination, limit, progress=None, deadline_seconds=180):
     # Only GitHub release assets and its download CDN, checked at every redirect.
     for _ in range(6):
         parsed = urlparse(url)
@@ -60,7 +60,7 @@ def download(url, destination, limit, progress=None):
             started = time.monotonic()
             with Path(destination).open('wb') as target:
                 for chunk in response.iter_content(65536):
-                    if time.monotonic() - started > 180:
+                    if time.monotonic() - started > deadline_seconds:
                         raise TimeoutError('下载超时，请重试')
                     size += len(chunk)
                     if size > limit:

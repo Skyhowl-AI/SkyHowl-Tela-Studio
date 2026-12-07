@@ -38,7 +38,7 @@ from pydantic import BaseModel
 import requests
 
 from update_studio import version as release_version
-from studio import auto_update
+from studio import auto_update, engine_update
 
 from studio.i18n import message, request_language
 
@@ -51,10 +51,10 @@ from studio.model_registry import (
     inspect_text_encoder_header,
     scan_models_directory,
 )
-STUDIO_VERSION = "0.1.7"
+STUDIO_VERSION = "0.1.8"
 APP_NAME = "SkyHowl Tela Studio"
 RECOMMENDED_TELA_VERSION = "0.4.21"
-BEST_TELA_VERSION = "0.4.27"
+BEST_TELA_VERSION = "0.5.1"
 _UVICORN_SERVER: Any = None
 _EXIT_CODE_OVERRIDE: int = 0
 STUDIO_DIR = Path(__file__).resolve().parent
@@ -89,6 +89,8 @@ TELA_EXE = (
     if os.environ.get("SKYHOWL_TELA_EXE")
     else BIN_DIR / ("tela.exe" if os.name == "nt" else "tela")
 )
+BUNDLED_TELA_EXE = TELA_EXE
+TELA_EXE = engine_update.selected(ROOT_DIR) or BUNDLED_TELA_EXE
 os.environ.setdefault("TELA_CACHE", str(ROOT_DIR / "engine-cache"))
 OUTPUT_DIR = ROOT_DIR / "outputs"
 CONFIG_FILE = ROOT_DIR / "studio_config.json"
@@ -324,6 +326,10 @@ def load_config() -> dict[str, Any]:
                 cfg.update(saved)
         except Exception:
             pass
+    _models_dir = cfg.get("models_dir", "")
+    if _models_dir and not Path(_models_dir).is_absolute():
+        # Keep the app self-contained: relative model paths resolve from ROOT_DIR.
+        cfg["models_dir"] = str(ROOT_DIR / _models_dir)
     return cfg
 
 
@@ -980,6 +986,7 @@ def run_tela_doctor(models_dir: str = "", device: int | None = None) -> dict[str
     if raw_out:
         info["raw_output"] = raw_out
     if data:
+        info["abi_version"] = data.get("abi_version")
         gpu = data.get("gpu") or {}
         host = data.get("host") or {}
         media = data.get("media") or {}
@@ -1112,6 +1119,16 @@ class TelaHudParser:
         self.on_status("")
 
     def feed_char(self, ch: str) -> None:
+        if getattr(self, "_pending_cr", False):
+            self._pending_cr = False
+            if ch != "\n":
+                self._consume_char("\r")
+        if ch == "\r":
+            self._pending_cr = True
+            return
+        self._consume_char(ch)
+
+    def _consume_char(self, ch: str) -> None:
         if ch == "\n":
             line = self.buf
             self.buf = ""
@@ -1211,6 +1228,10 @@ class TelaHudParser:
             self.feed_char(ch)
 
     def flush(self) -> None:
+        if getattr(self, "_pending_cr", False):
+            self._pending_cr = False
+            if self.in_hud:
+                self._consume_char("\r")
         if self.buf.strip():
             if self.in_hud:
                 self._write_row(self.buf.replace(HUD_EL, ""), advance=True)
@@ -4815,6 +4836,45 @@ def api_studio_update() -> dict[str, Any]:
         return {"state": "error", "current": STUDIO_VERSION}
 
 
+@app.get("/api/tela-engine-update")
+def api_tela_engine_check():
+    if os.name != "nt":
+        return {"supported": False}
+    try:
+        release = auto_update.release_info(engine_update.REPO)
+        current = get_tela_version()
+        return {"supported": True, "current": current, "latest": release["tag_name"],
+                "available": release_version(release["tag_name"]) > release_version(current),
+                "rollback": engine_update.selected(ROOT_DIR) is not None}
+    except (requests.RequestException, ValueError, KeyError):
+        raise HTTPException(502, "无法检查 Tela 更新，请稍后重试")
+
+
+@app.post("/api/tela-engine-update")
+def api_tela_engine_install(request: Request, rollback: bool = False):
+    origin = urlparse(request.headers.get("origin", ""))
+    if (request.headers.get("x-skyhowl-update") != "1" or
+            origin.scheme not in ("http", "https") or origin.netloc != request.headers.get("host")):
+        raise HTTPException(403, "请在 Studio 设置中操作")
+    if os.name != "nt":
+        raise HTTPException(400, "此功能仅支持 Windows")
+    def apply():
+        global TELA_EXE
+        if rollback:
+            if not BUNDLED_TELA_EXE.is_file():
+                raise RuntimeError("原引擎文件不存在")
+            (ROOT_DIR / "tela_engine.txt").unlink(missing_ok=True)
+            TELA_EXE = BUNDLED_TELA_EXE
+        else:
+            cfg = load_config()
+            TELA_EXE = engine_update.install(ROOT_DIR, get_tela_version(), cfg["models_dir"],
+                                             int(cfg["gpu_device"]), TASKS.log, lambda: TASKS.cancel_flag)
+        _DOCTOR_CACHE["ts"] = 0.0
+        return {"ok": True}
+    TASKS.start_task("engine_update", "恢复原 Tela 引擎" if rollback else "更新 Tela 引擎", apply)
+    return {"ok": True}
+
+
 @app.get("/api/studio-update/status")
 def api_update_status():
     result = read_update_state()
@@ -4917,6 +4977,15 @@ def api_status() -> dict[str, Any]:
     safe_cfg["gpu_device"] = active_dev
     safe_cfg["has_llm_key"] = bool((cfg.get("llm_api_key") or "").strip())
     safe_cfg["llm_api_key"] = ""
+    # Show a path relative to the app root in the UI when possible.
+    _md = str(safe_cfg.get("models_dir") or "")
+    if _md:
+        try:
+            _rel = Path(_md).relative_to(ROOT_DIR)
+            if str(_rel):
+                safe_cfg["models_dir"] = str(_rel)
+        except (ValueError, TypeError):
+            pass
     return {
         "version": STUDIO_VERSION,
         "config": safe_cfg,
@@ -5133,6 +5202,8 @@ def api_pick_folder(request: Request) -> dict[str, str]:
 
 def _resolve_comfy_models_dir(raw_path: str) -> Path:
     p = Path(raw_path.strip().strip('"'))
+    if not p.is_absolute():
+        p = ROOT_DIR / p
     if (p / "diffusion_models").is_dir() or (p / "vae").is_dir() or p.name.lower() == "models":
         return p
     if (p / "models").is_dir():
@@ -7016,14 +7087,17 @@ def main() -> None:
     url = f"http://127.0.0.1:{port}"
     print(f"\n========================================================")
     print(f"  {APP_NAME} v{STUDIO_VERSION} 已启动：{url}")
-    print(f"  (请保持此后台窗口开启，关闭浏览器即可退出)")
+    print("  (请保持此后台窗口开启，关闭此窗口可停止后台服务)")
     print(f"========================================================\n")
     if os.environ.get("TELA_NO_BROWSER") != "1":
         threading.Thread(target=_open_app_window, args=(url,), daemon=True).start()
     config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
     server = uvicorn.Server(config)
     _UVICORN_SERVER = server
-    server.run()
+    try:
+        server.run()
+    except KeyboardInterrupt:
+        print("\nSkyHowl Tela Studio 已停止。")
     if _EXIT_CODE_OVERRIDE:
         sys.exit(_EXIT_CODE_OVERRIDE)
 

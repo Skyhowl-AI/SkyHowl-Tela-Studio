@@ -11,7 +11,7 @@ FILES = (
     "LICENSE", "release_repo.txt", "UPSTREAM-NOTICE.md", "README.md", "README.en.md", "SKYHOWL.md", "CHANGELOG.md",
     "requirements.txt", "RELEASE_TEMPLATE.md", "package_release.py", "update_studio.py", "Update SkyHowl.cmd",
     "启动 SkyHowl Tela.cmd", "studio/__init__.py",
-    "studio/app.py", "studio/auto_update.py", "studio/bootstrap.ps1", "studio/model_registry.py", "studio/i18n.py",
+    "studio/app.py", "studio/auto_update.py", "studio/engine_update.py", "studio/bootstrap.ps1", "studio/model_registry.py", "studio/i18n.py",
     "studio/static/i18n.css", "studio/static/i18n.js",
     "studio/static/locales/en.json", "studio/static/locales/zh-CN.json",
     "studio/static/index.html", "studio/static/skyhowl.css", "studio/static/skyhowl-mark.svg",
