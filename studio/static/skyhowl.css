@@ -113,3 +113,8 @@
   .sky-task-preview {max-height:15dvh;}
   #termBox {height:18dvh;}
 }
+
+/* Keep the update action hidden until a release is available. */
+#studioInstallUpdate[hidden] {display:none!important;}
+#studioUpdateRow {flex-wrap:wrap;}
+#studioUpdateStatus {white-space:normal!important;overflow-wrap:anywhere;}

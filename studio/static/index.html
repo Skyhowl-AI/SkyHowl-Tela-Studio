@@ -642,7 +642,7 @@
 </style>
 <link rel="stylesheet" href="/static/i18n.css" />
 <script src="/static/i18n.js"></script>
-<link rel="stylesheet" href="/static/skyhowl.css?v=015-task-layout">
+<link rel="stylesheet" href="/static/skyhowl.css?v=016-auto-update">
 </head>
 <body>
 
@@ -650,7 +650,7 @@
 <header class="topbar">
   <div class="top-l">
     <img src="/static/skyhowl-mark.svg?sts=2" alt="" width="40" height="24" />
-    <span class="brand">SkyHowl Tela Studio <span class="ver-tag mono" id="verTag">v0.1.5</span></span>
+    <span class="brand">SkyHowl Tela Studio <span class="ver-tag mono" id="verTag">v0.1.6</span></span>
     <button class="gpu-chip" onclick="openModal('modelsModal')">
       <span class="dot" id="topDot"></span>
       <span id="topGpuTxt">正在检测显卡与内存...</span>
@@ -2120,7 +2120,8 @@
           <span style="font-weight:700;white-space:nowrap;">版本更新</span>
           <span id="studioUpdateVersion" class="sub mono" style="white-space:nowrap;"></span>
           <span id="studioUpdateStatus" class="sub" role="status" style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></span>
-          <button class="btn btn-sm" style="flex:none;" onclick="checkStudioUpdate(this)">检查更新</button>
+          <button class="btn btn-sm" id="studioCheckUpdate" style="flex:none;" onclick="checkStudioUpdate(this)">检查更新</button>
+          <button class="btn btn-sm btn-primary" id="studioInstallUpdate" style="width:auto;flex:none;" onclick="installStudioUpdate()" hidden>立即更新</button>
         </div>
         <a id="studioUpdateLink" target="_blank" rel="noopener noreferrer" hidden>打开 GitHub 下载页</a>
         <pre id="studioUpdateNotes" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:10rem;overflow:auto;" hidden></pre>
@@ -2343,6 +2344,7 @@ async function checkStudioUpdate(button) {
   const link = document.getElementById('studioUpdateLink');
   const notes = document.getElementById('studioUpdateNotes');
   button.disabled = true;
+  document.getElementById("studioInstallUpdate").hidden = true;
   link.hidden = true;
   notes.hidden = true;
   status.textContent = '正在检查…';
@@ -2356,6 +2358,7 @@ async function checkStudioUpdate(button) {
     };
     if (update.state === 'available') {
       status.textContent = '发现新版 ' + update.latest;
+      document.getElementById('studioInstallUpdate').hidden = false;
       link.href = update.url;
       link.hidden = false;
       notes.textContent = update.notes;
@@ -2370,6 +2373,80 @@ async function checkStudioUpdate(button) {
     button.disabled = false;
   }
 }
+
+let studioUpdating = false;
+async function installStudioUpdate() {
+  if (studioUpdating) return;
+  const status = document.getElementById('studioUpdateStatus');
+  const install = document.getElementById('studioInstallUpdate');
+  const check = document.getElementById('studioCheckUpdate');
+  install.disabled = check.disabled = true;
+  studioUpdating = true;
+  status.textContent = '正在准备更新…';
+  try {
+    const reply = await apiJson('/api/studio-update/install', {
+      method: 'POST', headers: { 'X-SkyHowl-Update': '1' }
+    });
+    await followStudioUpdate(reply.job);
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    studioUpdating = false;
+    install.disabled = check.disabled = false;
+  }
+}
+async function followStudioUpdate(job) {
+  const status = document.getElementById('studioUpdateStatus');
+  const deadline = Date.now() + 300000;
+  while (Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    let update;
+    try {
+      const response = await fetch('/api/studio-update/status', {cache:'no-store', signal:AbortSignal.timeout(3000)});
+      if (!response.ok) continue;
+      update = await response.json();
+    } catch {
+      status.textContent = '正在重启，页面将自动恢复…';
+      continue;
+    }
+    if (update.job !== job) continue;
+    status.textContent = update.message || '正在更新…';
+    if (update.phase === 'downloading' && update.total > 0) {
+      status.textContent += ' ' + Math.min(100, Math.round(update.downloaded / update.total * 100)) + '%';
+    }
+    if (update.phase === 'complete') {
+      sessionStorage.setItem('skyhowl-update-complete', update.version);
+      location.reload();
+      return;
+    }
+    if (update.phase === 'error') throw new Error(update.message || '更新失败，请重试');
+  }
+  throw new Error('更新连接等待超时，请刷新页面查看状态');
+}
+async function resumeStudioUpdate() {
+  try {
+    const response = await fetch('/api/studio-update/status', {cache:'no-store', signal:AbortSignal.timeout(3000)});
+    const update = await response.json();
+    if (['downloading','restarting','installing','starting','rolling_back'].includes(update.phase)) {
+      openModal('settingsModal');
+      studioUpdating = true;
+      document.getElementById('studioCheckUpdate').disabled = true;
+      document.getElementById('studioInstallUpdate').disabled = true;
+      try { await followStudioUpdate(update.job); }
+      finally {
+        studioUpdating = false;
+        document.getElementById('studioCheckUpdate').disabled = false;
+        document.getElementById('studioInstallUpdate').disabled = false;
+      }
+    }
+    const completed = sessionStorage.getItem('skyhowl-update-complete');
+    if (completed) {
+      sessionStorage.removeItem('skyhowl-update-complete');
+      toast('已更新至 v' + completed);
+    }
+  } catch (error) { document.getElementById('studioUpdateStatus').textContent = error.message; }
+}
+window.addEventListener('load', resumeStudioUpdate);
 
 async function apiJson(url, opts = {}) {
   const resp = await fetch(url, {

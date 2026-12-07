@@ -22,6 +22,7 @@ import site
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -37,6 +38,7 @@ from pydantic import BaseModel
 import requests
 
 from update_studio import version as release_version
+from studio import auto_update
 
 from studio.i18n import message, request_language
 
@@ -49,7 +51,7 @@ from studio.model_registry import (
     inspect_text_encoder_header,
     scan_models_directory,
 )
-STUDIO_VERSION = "0.1.5"
+STUDIO_VERSION = "0.1.6"
 APP_NAME = "SkyHowl Tela Studio"
 RECOMMENDED_TELA_VERSION = "0.4.21"
 BEST_TELA_VERSION = "0.4.27"
@@ -57,6 +59,30 @@ _UVICORN_SERVER: Any = None
 _EXIT_CODE_OVERRIDE: int = 0
 STUDIO_DIR = Path(__file__).resolve().parent
 ROOT_DIR = STUDIO_DIR.parent
+UPDATE_STATE = ROOT_DIR / "update_status.json"
+UPDATE_BOOT = os.environ.get("SKYHOWL_UPDATE_BOOT", "")
+UPDATE_BUSY = threading.Event()
+
+
+def read_update_state():
+    try:
+        return json.loads(UPDATE_STATE.read_text("utf8"))
+    except (OSError, ValueError):
+        return {"phase": "idle"}
+
+
+# A process that crashed during download must not leave an endless updating state.
+_previous_update = read_update_state()
+if _previous_update.get("phase") in auto_update.ACTIVE and not (
+    UPDATE_BOOT and _previous_update.get("job") == UPDATE_BOOT
+):
+    auto_update.write_status(UPDATE_STATE, phase="error", message="上次更新已中断，旧版保留，可重新检查更新")
+
+
+def update_in_progress():
+    return UPDATE_BUSY.is_set() or read_update_state().get("phase") in auto_update.ACTIVE
+
+
 BIN_DIR = ROOT_DIR / "bin"
 TELA_EXE = (
     Path(os.environ["SKYHOWL_TELA_EXE"]).expanduser().resolve()
@@ -1261,6 +1287,8 @@ class TaskManager:
 
     def start_task(self, task_type: str, title: str, target_fn, *args, started_at: float | None = None) -> None:
         with self.lock:
+            if update_in_progress():
+                raise HTTPException(status_code=409, detail="正在更新 Studio，请稍候。")
             if self.running:
                 raise HTTPException(status_code=409, detail=f"当前正在执行任务：{self.title}，请等待完成或先点击停止。")
             self.started_at = time.monotonic() if started_at is None else started_at
@@ -4787,6 +4815,83 @@ def api_studio_update() -> dict[str, Any]:
         return {"state": "error", "current": STUDIO_VERSION}
 
 
+@app.get("/api/studio-update/status")
+def api_update_status():
+    result = read_update_state()
+    return {**{key: result.get(key) for key in ("phase", "message", "target", "job", "downloaded", "total")},
+            "version": STUDIO_VERSION, "boot": UPDATE_BOOT}
+
+
+@app.post("/api/studio-update/install")
+def api_install_update(request: Request):
+    origin = request.headers.get("origin", "")
+    if (request.headers.get("x-skyhowl-update") != "1" or
+            urlparse(origin).netloc != request.headers.get("host") or
+            urlparse(origin).scheme not in ("http", "https")):
+        raise HTTPException(status_code=403, detail="请在 Studio 设置中发起更新")
+    if _UVICORN_SERVER is None:
+        raise HTTPException(status_code=503, detail="当前启动方式不支持自动重启，请使用 Studio 启动器")
+    with TASKS.lock:
+        if TASKS.running:
+            raise HTTPException(status_code=409, detail="请等待当前任务完成后再更新")
+        if update_in_progress():
+            raise HTTPException(status_code=409, detail="正在更新，请稍候")
+        UPDATE_BUSY.set()
+        token = uuid.uuid4().hex
+        auto_update.write_status(UPDATE_STATE, phase="downloading", message="正在下载更新…", job=token)
+    threading.Thread(target=_prepare_studio_update, args=(token,), daemon=True).start()
+    return {"ok": True, "job": token}
+
+
+def _prepare_studio_update(token):
+    try:
+        repo = os.environ.get("SKYHOWL_RELEASE_REPO", "").strip()
+        if not repo:
+            repo = (ROOT_DIR / "release_repo.txt").read_text("utf-8-sig").strip()
+        work = Path(tempfile.mkdtemp(prefix="skyhowl-update-", dir=ROOT_DIR.parent))
+        last_progress = [0.0]
+        def progress(size, total):
+            now = time.monotonic()
+            if now - last_progress[0] > .4:
+                auto_update.write_status(UPDATE_STATE, phase="downloading", message="正在下载更新…", downloaded=size, total=total, job=token)
+                last_progress[0] = now
+        target, source = auto_update.stage_release(repo, STUDIO_VERSION, work, progress)
+        # Run our current, trusted worker outside the installation being replaced.
+        shutil.copy2(STUDIO_DIR / "auto_update.py", work / "worker.py")
+        shutil.copy2(ROOT_DIR / "update_studio.py", work / "update_studio.py")
+        backup = work / "backup"
+        backup.mkdir()
+        ready = work / "ready.json"
+        job = {"root": str(ROOT_DIR), "source": str(source), "backup": str(backup),
+               "state": str(UPDATE_STATE), "ready": str(ready), "pid": os.getpid(),
+               "python": sys.executable, "port": _UVICORN_SERVER.config.port,
+               "version": target, "old_version": STUDIO_VERSION, "token": token}
+        job_file = work / "job.json"
+        job_file.write_text(json.dumps(job), encoding="utf8")
+        auto_update.write_status(UPDATE_STATE, phase="restarting", message="正在重启，页面将自动恢复…", target=target, job=token)
+        command = [sys.executable, "-c", "import sys,runpy;sys.path.insert(0,sys.argv[1]);sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')", str(work), str(work / "worker.py"), str(job_file)]
+        kwargs = {"cwd": str(work), "stdin": subprocess.DEVNULL}
+        if os.name == "nt":
+            kwargs["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+        else:
+            kwargs["start_new_session"] = True
+        with (work / "worker.log").open("ab") as log:
+            worker = subprocess.Popen(command, stdout=log, stderr=log, **kwargs)
+        deadline = time.monotonic() + 8
+        while not ready.is_file():
+            if worker.poll() is not None or time.monotonic() > deadline:
+                if worker.poll() is None:
+                    worker.terminate()
+                raise RuntimeError("更新助手未能启动，旧版未改动")
+            time.sleep(.1)
+        # Let the POST response finish before stopping this server.
+        time.sleep(.5)
+        _UVICORN_SERVER.should_exit = True
+    except Exception as error:
+        auto_update.write_status(UPDATE_STATE, phase="error", message="更新失败，旧版保留：" + str(error), job=token)
+        UPDATE_BUSY.clear()
+
+
 @app.get("/api/status")
 def api_status() -> dict[str, Any]:
     cfg = load_config()
@@ -6872,8 +6977,8 @@ def _resolve_listen_port() -> int:
                     if s.connect_ex(("127.0.0.1", pinned)) != 0:
                         return pinned
                 time.sleep(0.15)
-            return _find_free_port(pinned)
-    return _find_free_port(17860)
+            raise RuntimeError("Studio restart port is still in use")
+    return _find_free_port(18774)
 
 
 def _open_app_window(url: str) -> None:
@@ -6899,7 +7004,7 @@ def main() -> None:
     global _UVICORN_SERVER
     import uvicorn
 
-    port = _find_free_port(18774)
+    port = _resolve_listen_port()
     url = f"http://127.0.0.1:{port}"
     print(f"\n========================================================")
     print(f"  {APP_NAME} v{STUDIO_VERSION} 已启动：{url}")
