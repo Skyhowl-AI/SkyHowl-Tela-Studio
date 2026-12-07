@@ -1,12 +1,10 @@
 # SkyHowl Tela Studio v0.1.8
 
-从 v0.1.6 起，可在「设置 → 检查更新 → 立即更新」完成后续升级。程序自动下载、校验、备份、重启并刷新页面；运行任务期间不能更新。v0.1.5 及更早版本需先用下述脚本升级一次。
-
 [English](./README.en.md)
 
-SkyHowl Tela Studio 基于 Shawll（panxxpan）的 Tela Studio 0.3.3，融合原版 0.3.7 的生成预览和素材引用，使用 Tela 引擎在本机运行 MiniMax H3，提供视频换人、视频生成和超清生图。
+SkyHowl Tela Studio 是 Windows 上的 MiniMax H3 本地创作台。支持文字、单图、多参考素材和首尾帧生成有声视频，也可以替换原视频中的人物、生成超清图片，并在作品画廊回看成片和复用参数。
 
-发布包包含应用代码。Tela 引擎、CUDA 运行库和模型权重需另行准备。
+SkyHowl 提供参数设置、模型管理和任务监控界面，调用 [Tela 引擎](https://github.com/sfumato-ai/tela) 在 NVIDIA 显卡上运行推理。GitHub 的 ZIP 包含 Studio 应用，Tela 引擎、CUDA 运行库、FFmpeg 和模型权重需另行准备。
 
 ## 界面预览
 
@@ -27,26 +25,30 @@ SkyHowl Tela Studio 基于 Shawll（panxxpan）的 Tela Studio 0.3.3，融合原
 2. 下载官方 Tela Windows 引擎包，按下方目录树解压。准备含 `libx264` 的 FFmpeg。
 3. 双击 **启动 SkyHowl Tela.cmd**，使用期间保持后台窗口开启。
 4. 打开「模型管家」，关联已有 ComfyUI 模型目录或按需下载 H3 模型。
-5. 已有用户请等待任务结束并关闭 Studio，在另一个目录解压新版 ZIP，运行其中的 **Update SkyHowl.cmd**，输入原安装目录。详见 [升级和回退说明](./SKYHOWL.md#就地更新)。
+5. 从 v0.1.6 起，可在「设置 → 检查更新 → 立即更新」完成后续升级。程序自动下载、校验、备份、重启并刷新页面；运行任务期间不能更新。v0.1.5 及更早版本需先用下述脚本升级一次。 详见 [升级和回退说明](./SKYHOWL.md#就地更新)。
 
 ### 目录结构
 
-把 SkyHowl 完整包和 Tela 官方引擎解压到同一个父目录下。下面以 Windows 的 `D:\SkyHowl-Tela-Studio\` 为例：
+以 **启动 SkyHowl Tela.cmd** 所在的文件夹为安装根目录。用 GitHub 包全新安装时，先解压 Studio，再把官方 Tela Windows 压缩包解压出来的内容合并到这个目录，保持引擎运行文件的相对位置。
 
 ```text
-D:\SkyHowl-Tela-Studio\          自建的父目录
-├── SkyHowl-Tela-Studio-0.1.8\           SkyHowl 发布 ZIP 解压后
-│   ├── studio\                        应用代码和界面资源
-│   ├── 启动 SkyHowl Tela.cmd            双击启动
-│   ├── Update SkyHowl.cmd              已安装用户的更新入口
-│   ├── studio_config.json              使用后生成的配置
-│   └── outputs\                       运行时生成，用来存放作品
-└── Tela-v0.5.1\                       Tela 官方 Windows 引擎包解压后
-    └── bin\
-        └── tela.exe
+SkyHowl-Tela-Studio\
+├── 启动 SkyHowl Tela.cmd
+├── Update SkyHowl.cmd
+├── studio\
+├── bin\
+│   ├── tela.exe
+│   ├── ffmpeg.exe
+│   └── ffprobe.exe
+├── assets\
+├── presets\
+├── python_embeded\
+├── model\
+├── studio_config.json
+└── outputs\
 ```
 
-启动脚本在该布局下优先从相邻目录查找引擎。也可以把官方引擎解压到应用目录，使 `bin\tela.exe` 与 `studio\` 同级，或用 `SKYHOWL_TELA_EXE` 指向其他位置。FFmpeg 和 H3 模型单独准备，已有 ComfyUI 模型可直接在模型管家关联。
+FFmpeg 和 FFprobe 可放在 `bin\`，也可通过系统 `PATH` 使用。`python_embeded\` 可由首次启动准备，保存设置后生成 `studio_config.json`，成片保存在 `outputs\`。在「模型管家」关联外部模型目录时，可以省略本地 `model\`。通过设置更新引擎后，新版本保存在 `engines\<版本号>\`，Studio 通过 `tela_engine.txt` 记录当前启用的引擎。
 
 ## 主要功能
 

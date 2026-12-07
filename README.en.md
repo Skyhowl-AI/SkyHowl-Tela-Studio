@@ -1,12 +1,10 @@
 # SkyHowl Tela Studio v0.1.8
 
-From v0.1.6 onward, use Settings → Check Update → Update Now. Studio downloads, verifies, backs up, restarts and reloads automatically. Finish active tasks first. v0.1.5 and older require one manual upgrade using the script below.
-
 [中文](./README.md)
 
-SkyHowl Tela Studio builds on Tela Studio 0.3.3 by Shawll (panxxpan). It integrates the preview and media-reference features from upstream 0.3.7 and uses the Tela engine to run MiniMax H3 locally for character replacement, video generation, and high-resolution images.
+SkyHowl Tela Studio is a Windows workspace for running MiniMax H3 locally. Generate videos with sound from text, images, multiple references, or first and last frames. Replace characters in footage, generate high-resolution stills, and reuse settings from the gallery.
 
-The release contains the application code. The Tela engine, CUDA runtime, and model weights are distributed separately.
+SkyHowl provides the interface for configuring inputs, managing models, and monitoring jobs. It calls the [Tela engine](https://github.com/sfumato-ai/tela) to run inference on your NVIDIA GPU. The GitHub ZIP contains Studio. Set up the Tela engine, CUDA runtime, FFmpeg, and model weights separately.
 
 ## Interface preview
 
@@ -27,26 +25,30 @@ The release contains the application code. The Tela engine, CUDA runtime, and mo
 2. Extract the official Tela Windows archive using the layout below. Use an FFmpeg build with `libx264`.
 3. Launch **启动 SkyHowl Tela.cmd**. Keep the background console open while using the app.
 4. Open **Model Manager** to select existing ComfyUI models or download the required H3 weights.
-5. To update, let your tasks finish and close Studio. Extract the new ZIP to a separate folder, run **Update SkyHowl.cmd**, and enter the current installation path. See [update and recovery instructions](./SKYHOWL.md#就地更新).
+5. From v0.1.6 onward, use Settings → Check Update → Update Now. Studio downloads, verifies, backs up, restarts and reloads automatically. Finish active tasks first. v0.1.5 and older require one manual upgrade using the script below. See [update and recovery instructions](./SKYHOWL.md#就地更新).
 
 ### Directory layout
 
-Extract the SkyHowl release archive and the official Tela Windows archive into a common parent folder:
+Use the folder containing **启动 SkyHowl Tela.cmd** as the installation root. For a fresh GitHub installation, extract the Studio ZIP, then merge the contents of the official Tela Windows archive into that folder, keeping its runtime files in their original relative locations.
 
 ```text
-D:\SkyHowl-Tela-Studio\          Parent folder you create
-├── SkyHowl-Tela-Studio-0.1.8\           Extracted SkyHowl release ZIP
-│   ├── studio\                        Application and UI files
-│   ├── 启动 SkyHowl Tela.cmd            Start the app
-│   ├── Update SkyHowl.cmd              Update an existing installation
-│   ├── studio_config.json              Created when settings are saved
-│   └── outputs\                       Created at runtime for generated media
-└── Tela-v0.5.1\                       Extracted official Tela Windows archive
-    └── bin\
-        └── tela.exe
+SkyHowl-Tela-Studio\
+├── 启动 SkyHowl Tela.cmd
+├── Update SkyHowl.cmd
+├── studio\
+├── bin\
+│   ├── tela.exe
+│   ├── ffmpeg.exe
+│   └── ffprobe.exe
+├── assets\
+├── presets\
+├── python_embeded\
+├── model\
+├── studio_config.json
+└── outputs\
 ```
 
-The launcher checks the sibling engine folder first. You can also extract the official engine into the app folder with `bin\tela.exe` alongside `studio\`, or point `SKYHOWL_TELA_EXE` to an existing executable. Set up FFmpeg and the H3 models separately. Model Manager can reuse an existing ComfyUI models directory.
+Place FFmpeg and FFprobe in `bin\` or make them available on `PATH`. `python_embeded\` can be prepared on first launch. Studio creates `studio_config.json` when settings are saved and stores generated media in `outputs\`. The local `model\` folder is optional when you link an external model directory. Engine updates installed from Settings go into `engines\<version>\`, and `tela_engine.txt` identifies the active engine.
 
 ## Key Features
 
