@@ -49,7 +49,7 @@ from studio.model_registry import (
     inspect_text_encoder_header,
     scan_models_directory,
 )
-STUDIO_VERSION = "0.1.4"
+STUDIO_VERSION = "0.1.5"
 APP_NAME = "SkyHowl Tela Studio"
 RECOMMENDED_TELA_VERSION = "0.4.21"
 BEST_TELA_VERSION = "0.4.27"

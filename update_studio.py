@@ -8,7 +8,7 @@ import socket
 import tempfile
 
 FILES = (
-    "LICENSE", "UPSTREAM-NOTICE.md", "README.md", "README.en.md", "SKYHOWL.md", "CHANGELOG.md",
+    "LICENSE", "release_repo.txt", "UPSTREAM-NOTICE.md", "README.md", "README.en.md", "SKYHOWL.md", "CHANGELOG.md",
     "requirements.txt", "RELEASE_TEMPLATE.md", "package_release.py", "update_studio.py", "Update SkyHowl.cmd",
     "启动 SkyHowl Tela.cmd", "studio/__init__.py",
     "studio/app.py", "studio/bootstrap.ps1", "studio/model_registry.py", "studio/i18n.py",

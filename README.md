@@ -1,4 +1,4 @@
-# SkyHowl Tela Studio v0.1.4
+# SkyHowl Tela Studio v0.1.5
 
 [English](./README.en.md)
 
@@ -33,7 +33,7 @@ SkyHowl Tela Studio 基于 Shawll（panxxpan）的 Tela Studio 0.3.3，融合原
 
 ```text
 D:\SkyHowl-Tela-Studio\          自建的父目录
-├── SkyHowl-Tela-Studio-0.1.4\           SkyHowl 发布 ZIP 解压后
+├── SkyHowl-Tela-Studio-0.1.5\           SkyHowl 发布 ZIP 解压后
 │   ├── studio\                        应用代码和界面资源
 │   ├── 启动 SkyHowl Tela.cmd            双击启动
 │   ├── Update SkyHowl.cmd              已安装用户的更新入口

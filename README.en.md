@@ -1,4 +1,4 @@
-# SkyHowl Tela Studio v0.1.4
+# SkyHowl Tela Studio v0.1.5
 
 [中文](./README.md)
 
@@ -33,7 +33,7 @@ Extract the SkyHowl release archive and the official Tela Windows archive into a
 
 ```text
 D:\SkyHowl-Tela-Studio\          Parent folder you create
-├── SkyHowl-Tela-Studio-0.1.4\           Extracted SkyHowl release ZIP
+├── SkyHowl-Tela-Studio-0.1.5\           Extracted SkyHowl release ZIP
 │   ├── studio\                        Application and UI files
 │   ├── 启动 SkyHowl Tela.cmd            Start the app
 │   ├── Update SkyHowl.cmd              Update an existing installation

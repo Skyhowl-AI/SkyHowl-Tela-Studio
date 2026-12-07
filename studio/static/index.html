@@ -159,7 +159,8 @@
   .hud-pre {
     background: #050811; color: #E2E8F0; border: 1px solid #1E293B; border-radius: 10px;
     padding: 10px 12px; font-size: 11px; line-height: 1; letter-spacing: 0;
-    overflow-x: auto; white-space: pre; margin-bottom: 8px;
+    width: fit-content; max-width: 100%; max-height: 32vh;
+    overflow: auto; white-space: pre; margin-bottom: 8px;
   }
   .hud-status {
     background: #0F172A; color: #CBD5E1; border: 1px solid #1E293B; border-radius: 8px;
@@ -641,7 +642,7 @@
 </style>
 <link rel="stylesheet" href="/static/i18n.css" />
 <script src="/static/i18n.js"></script>
-<link rel="stylesheet" href="/static/skyhowl.css?v=014-swap-layout">
+<link rel="stylesheet" href="/static/skyhowl.css?v=015-task-layout">
 </head>
 <body>
 
@@ -649,7 +650,7 @@
 <header class="topbar">
   <div class="top-l">
     <img src="/static/skyhowl-mark.svg?sts=2" alt="" width="40" height="24" />
-    <span class="brand">SkyHowl Tela Studio <span class="ver-tag mono" id="verTag">v0.1.4</span></span>
+    <span class="brand">SkyHowl Tela Studio <span class="ver-tag mono" id="verTag">v0.1.5</span></span>
     <button class="gpu-chip" onclick="openModal('modelsModal')">
       <span class="dot" id="topDot"></span>
       <span id="topGpuTxt">正在检测显卡与内存...</span>
@@ -680,22 +681,24 @@
 <!-- ================= LIVE TASK PROGRESS & TERMINAL BANNER ================= -->
 <div class="task-banner hidden" id="taskBanner">
   <div class="task-row">
-    <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">
+    <div class="sky-task-summary">
       <div class="spinner" id="taskSpin"></div>
-      <strong id="taskTitle" style="font-size:13px;white-space:nowrap;">任务运行中</strong>
+      <strong id="taskTitle">任务运行中</strong>
       <span class="mono sky-task-time hidden" id="taskElapsed"></span>
       <span class="sub mono" id="taskProg" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
     </div>
-    <div style="display:flex;gap:6px;align-items:center;">
-      <button class="btn btn-sm" id="btnToggleLog" onclick="toggleLogBox()">展开日志</button>
+    <div class="sky-task-actions">
+      <button class="btn btn-sm" id="btnToggleLog" aria-controls="logPanel" aria-expanded="false" onclick="toggleLogBox()">展开日志</button>
       <button class="btn btn-sm btn-red" id="btnCancelTask" onclick="cancelTask()">停止任务</button>
       <button class="btn btn-sm hidden" id="btnDismissTask" onclick="document.getElementById('taskBanner').classList.add('hidden')">收起</button>
     </div>
   </div>
   <div id="logPanel" class="hidden">
+    <div class="sky-task-preview">
     <pre class="hud-pre mono hidden" id="hudPre" data-i18n-skip></pre>
     <div class="hud-status mono hidden" id="hudStatusBar" data-i18n-skip></div>
-    <div class="term-box mono" id="termBox"></div>
+    </div>
+    <div class="term-box mono" id="termBox" tabindex="0" role="region" aria-label="任务日志"></div>
   </div>
 </div>
 
@@ -4981,22 +4984,36 @@ function ansiToHtml(raw) {
 }
 
 let userCollapsedLog = false;
+let hudFrameRows = [];
+let hudFrameVisible = false;
 
 function renderTelaHud(lines) {
   const hp = document.getElementById('hudPre');
   if (!hp) return;
   if (!lines || !lines.length) {
+    hudFrameRows = [];
+    hudFrameVisible = false;
     hp.innerHTML = '';
     hp.classList.add('hidden');
     return;
   }
-  hp.innerHTML = lines.map(ln => ansiToHtml(ln)).join('\n');
+
+  // Tela can send a screen-sized array containing a patch for just one row.
+  // Preserve prior rows where a patch uses empty placeholders.
+  const patches = lines.map(ln => ansiToHtml(ln));
+  const painted = row => /<span style="[^"]*background:/.test(row) || row.replace(/<[^>]*>/g, '').trim() !== '';
+  if (!patches.some(painted)) return;
+  hudFrameRows.length = patches.length;
+  patches.forEach((row, index) => {
+    if (painted(row)) hudFrameRows[index] = row;
+  });
+  if (!hudFrameVisible && hudFrameRows.filter(painted).length < Math.ceil(patches.length * 0.75)) return;
+  hudFrameVisible = true;
+  hp.innerHTML = hudFrameRows.join('\n');
   hp.classList.remove('hidden');
   const lp = document.getElementById('logPanel');
   if (lp && lp.classList.contains('hidden') && !userCollapsedLog) {
-    lp.classList.remove('hidden');
-    const btn = document.getElementById('btnToggleLog');
-    if (btn) btn.textContent = '收起日志';
+    setTaskDetails(true);
   }
 }
 
@@ -5015,6 +5032,7 @@ function renderTelaHudStatus(rawLine) {
 function startTaskWatch(resume = false) {
   taskLogText = '';
   userCollapsedLog = false;
+  setTaskDetails(false);
   document.getElementById('termBox').textContent = '';
   renderTelaHud([]);
   renderTelaHudStatus('');
@@ -5056,11 +5074,13 @@ function startTaskWatch(resume = false) {
         if (st.last_error) {
           document.getElementById('taskTitle').textContent = '❌ ' + st.last_error;
           document.getElementById('taskProg').textContent = st.elapsed_text ? `总耗时 ${st.elapsed_text} · 已中止` : '';
-          document.getElementById('logPanel').classList.remove('hidden');
+          setTaskDetails(true);
           toast(st.last_error);
         } else {
           document.getElementById('taskTitle').textContent = '✅ 任务完成：' + st.title;
           document.getElementById('taskProg').textContent = st.elapsed_text ? `总耗时 ${st.elapsed_text}` : '';
+          userCollapsedLog = true;
+          setTaskDetails(false);
           toast(st.elapsed_text ? `任务已完成 · 总耗时 ${st.elapsed_text}` : '任务已完成');
           if (st.last_result && ['swap', 'video', 'image'].includes(st.last_result.kind)) {
             await loadGallery();
@@ -5102,11 +5122,16 @@ function showSkyGuide(url) {
   panel.classList.remove('hidden');
   document.getElementById('stSwapEmpty').classList.add('hidden');
 }
+function setTaskDetails(open) {
+  document.getElementById('logPanel').classList.toggle('hidden', !open);
+  const button = document.getElementById('btnToggleLog');
+  button.textContent = open ? '收起日志' : '展开日志';
+  button.setAttribute('aria-expanded', String(open));
+}
 function toggleLogBox() {
-  const p = document.getElementById('logPanel');
-  const h = p.classList.toggle('hidden');
-  userCollapsedLog = h;
-  document.getElementById('btnToggleLog').textContent = h ? '展开日志' : '收起日志';
+  const open = document.getElementById('logPanel').classList.contains('hidden');
+  userCollapsedLog = !open;
+  setTaskDetails(open);
 }
 async function cancelTask() {
   await apiJson('/api/task/cancel', { method: 'POST' }).catch(() => {});
