@@ -994,7 +994,7 @@
 <header class="topbar">
   <div class="top-l">
     <img src="/static/skyhowl-mark.svg?sts=2" alt="" width="40" height="24" />
-    <span class="brand">SkyHowl Tela Studio <span class="ver-tag mono" id="verTag">v0.2.2</span></span>
+    <span class="brand">SkyHowl Tela Studio <span class="ver-tag mono" id="verTag">v0.2.3</span></span>
     <button type="button" class="upd-pill hidden" id="topUpdPill" onclick="openModal('updateModal')"></button>
     <button class="gpu-chip" onclick="openModal('modelsModal')">
       <span class="dot" id="topDot"></span>
@@ -2930,7 +2930,13 @@
 
       <!-- Tab 4: Updates -->
       <div class="cfg-pane hidden" id="cfgPane-update">
-<section id="studioUpdatePanel" style="border-bottom:1px solid var(--line);padding-bottom:10px;">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+          <button class="btn btn-primary" id="oneClickUpdate" style="width:auto;" onclick="updateSkyHowl()">更新</button>
+          <span class="sub" id="combinedUpdateStatus" role="status"></span>
+        </div>
+        <details>
+          <summary>更多更新选项</summary>
+          <section id="studioUpdatePanel" style="border-bottom:1px solid var(--line);padding-bottom:10px;">
         <div id="studioUpdateRow" style="display:flex;align-items:center;gap:8px;min-height:30px;">
           <span style="font-weight:700;white-space:nowrap;">版本更新</span>
           <span id="studioUpdateVersion" class="sub mono" style="white-space:nowrap;"></span>
@@ -2950,6 +2956,7 @@
           <button class="btn btn-sm hidden" id="engineRollback" onclick="applyEngineUpdate(true)">恢复原引擎</button>
         </div>
       </section>
+        </details>
         <div class="cfg-section">
           <div class="lbl" style="margin:0;"><span>软件自动更新设置</span></div>
           <div class="sw-row">
@@ -3395,9 +3402,72 @@ async function installStudioUpdate() {
     install.disabled = check.disabled = false;
   }
 }
-async function followStudioUpdate(job) {
-  const status = document.getElementById('studioUpdateStatus');
-  const deadline = Date.now() + 300000;
+const COMBINED_UPDATE_KEY = 'skyhowl-combined-update-job';
+
+async function updateRecommendedEngine(status, studioInstalled) {
+  status.textContent = '正在检查推荐的 Tela 引擎…';
+  const url = '/api/tela-engine-update?recommended_only=true';
+  const engine = await apiJson(url);
+  const prefix = studioInstalled ? 'STS 已更新。' : '';
+  if (!engine.supported || !engine.available) {
+    status.textContent = prefix + (engine.supported ? 'Tela 已达到推荐版本。' : 'Tela 自动更新仅支持 Windows。');
+    return;
+  }
+  await apiJson(url + '&tag=' + encodeURIComponent(engine.latest), {
+    method: 'POST', headers: { 'X-SkyHowl-Update': '1' }
+  });
+  const deadline = Date.now() + 35 * 60 * 1000;
+  while (Date.now() < deadline) {
+    const task = await apiJson('/api/task');
+    if (!task.running || task.task_type !== 'engine_update') {
+      const result = await apiJson(url);
+      if (!result.available) {
+        status.textContent = prefix + 'Tela 已更新至 ' + result.current + '。';
+        return;
+      }
+      throw new Error(task.last_error || 'Tela 更新未完成，请重试');
+    }
+    status.textContent = prefix + '正在更新 Tela ' + engine.latest + '… ' + (task.progress_text || '');
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+  throw new Error('Tela 更新仍在运行，请在任务日志查看进度');
+}
+
+async function updateSkyHowl(resumedJob = null, studioInstalled = false) {
+  if (studioUpdating) return;
+  const button = document.getElementById('oneClickUpdate');
+  const status = document.getElementById('combinedUpdateStatus');
+  studioUpdating = button.disabled = true;
+  try {
+    if (studioInstalled) {
+      await updateRecommendedEngine(status, true);
+      return;
+    }
+    let job = resumedJob;
+    if (!job) {
+      status.textContent = '正在检查 STS 与 Tela 更新…';
+      const update = await apiJson('/api/studio-update');
+      if (update.state === 'current') {
+        await updateRecommendedEngine(status, false);
+        return;
+      }
+      if (update.state !== 'available') throw new Error('无法检查 STS 更新，请稍后重试');
+      const reply = await apiJson('/api/studio-update/install', {
+        method: 'POST', headers: { 'X-SkyHowl-Update': '1' }
+      });
+      job = reply.job;
+      sessionStorage.setItem(COMBINED_UPDATE_KEY, job);
+    }
+    await followStudioUpdate(job, status);
+  } catch (error) {
+    status.textContent = (studioInstalled ? 'STS 已更新。' : '') + error.message;
+  } finally {
+    studioUpdating = button.disabled = false;
+  }
+}
+
+async function followStudioUpdate(job, status = document.getElementById('studioUpdateStatus')) {
+  const deadline = Date.now() + 600000;
   while (Date.now() < deadline) {
     await new Promise(resolve => setTimeout(resolve, 1000));
     let update;
@@ -3419,7 +3489,10 @@ async function followStudioUpdate(job) {
       location.reload();
       return;
     }
-    if (update.phase === 'error') throw new Error(update.message || '更新失败，请重试');
+    if (update.phase === 'error') {
+      if (sessionStorage.getItem(COMBINED_UPDATE_KEY) === job) sessionStorage.removeItem(COMBINED_UPDATE_KEY);
+      throw new Error(update.message || '更新失败，请重试');
+    }
   }
   throw new Error('更新连接等待超时，请刷新页面查看状态');
 }
@@ -3427,6 +3500,22 @@ async function resumeStudioUpdate() {
   try {
     const response = await fetch('/api/studio-update/status', {cache:'no-store', signal:AbortSignal.timeout(3000)});
     const update = await response.json();
+    const combined = sessionStorage.getItem(COMBINED_UPDATE_KEY);
+    if (combined && combined === update.job) {
+      openModal('settingsModal');
+      switchSettingsTab('update');
+      if (update.phase === 'complete') {
+        sessionStorage.removeItem(COMBINED_UPDATE_KEY);
+        sessionStorage.removeItem('skyhowl-update-complete');
+        await updateSkyHowl(null, true);
+      } else if (update.phase === 'error') {
+        sessionStorage.removeItem(COMBINED_UPDATE_KEY);
+        document.getElementById('combinedUpdateStatus').textContent = update.message || '更新失败，请重试';
+      } else {
+        await updateSkyHowl(combined);
+      }
+      return;
+    }
     if (['downloading','restarting','installing','starting','rolling_back'].includes(update.phase)) {
       openModal('settingsModal');
       studioUpdating = true;
@@ -3497,7 +3586,7 @@ async function apiJson(url, opts = {}) {
 async function loadStatus() {
   try {
     appStatus = await apiJson('/api/status');
-    document.getElementById('verTag').textContent = 'v' + (appStatus.version || '0.2.2');
+    document.getElementById('verTag').textContent = 'v' + (appStatus.version || '0.2.3');
     const savedUiMode = appStatus.config?.user_ui_mode;
     if (savedUiMode && !window._booted) mode = savedUiMode === 'pro' ? 'pro' : 'beginner';
     if (!window._booted) {
@@ -8586,7 +8675,7 @@ function syncUpdateMetaFromStatus() {
     updateInfo = {
       ok: null,
       status: 'idle',
-      current_version: u.current_version || appStatus.version || '0.2.2',
+      current_version: u.current_version || appStatus.version || '0.2.3',
       latest_version: '',
       update_available: false,
       git_managed: !!u.git_managed,
@@ -8774,7 +8863,7 @@ async function startStudioUpdate() {
     closeModal('updateModal');
     openModal('settingsModal');
     switchSettingsTab('update');
-    await installStudioUpdate();
+    await updateSkyHowl();
   } catch (err) {
     toast(err.message);
   }

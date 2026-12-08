@@ -106,6 +106,16 @@ def check_doctor(probe, log):
         raise ValueError(f"Tela doctor 自检失败（退出码 {probe.returncode}），见任务日志")
 
 
+def _matching_digest(path, digest):
+    if not path.is_file():
+        return False
+    checksum = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            checksum.update(chunk)
+    return digest == "sha256:" + checksum.hexdigest()
+
+
 def install(root, current, models, device, log, cancelled, *, release, driver):
     tag = release['tag_name']
     if version(tag) <= version(current):
@@ -121,7 +131,10 @@ def install(root, current, models, device, log, cancelled, *, release, driver):
         raise ValueError('该引擎版本目录已存在，请先检查目录')
     with tempfile.TemporaryDirectory(dir=engines, prefix='download-', ignore_cleanup_errors=True) as work:
         work = Path(work)
-        archive = work / asset["name"]
+        # A verified ZIP is reusable even if extraction, doctor, or activation failed.
+        cache = engines / "update-cache"
+        cache.mkdir(exist_ok=True)
+        archive = cache / f'{tag}-{digest[7:]}.zip'
         reported = -1
         def progress(size, total):
             nonlocal reported
@@ -131,16 +144,18 @@ def install(root, current, models, device, log, cancelled, *, release, driver):
             if step != reported:
                 reported = step
                 log(f'已下载 {size // (1024**2)} MB' + (f' / {total // (1024**2)} MB' if total else ''))
-        log(f'正在下载官方 Tela {tag} {build}（驱动 {driver or "未识别"}）')
-        download(f'https://api.github.com/repos/{REPO}/releases/assets/{int(asset["id"])}',
-                 archive, 2 * 1024**3, progress, deadline_seconds=1800)
-        checksum = hashlib.sha256()
-        with archive.open('rb') as stream:
-            for chunk in iter(lambda: stream.read(1024 * 1024), b''):
-                checksum.update(chunk)
-        actual = checksum.hexdigest()
-        if digest != 'sha256:' + actual:
-            raise ValueError('Tela 更新包 SHA-256 不匹配')
+        if _matching_digest(archive, digest):
+            log(f'复用已校验的 Tela {tag} {build} 下载包')
+        else:
+            partial = work / "engine.zip"
+            log(f'正在下载官方 Tela {tag} {build}（驱动 {driver or "未识别"}）')
+            download(f'https://api.github.com/repos/{REPO}/releases/assets/{int(asset["id"])}',
+                     partial, 2 * 1024**3, progress, deadline_seconds=1800)
+            if not _matching_digest(partial, digest):
+                raise ValueError('Tela 更新包 SHA-256 不匹配')
+            partial.replace(archive)
+        if cancelled():
+            raise RuntimeError('已取消引擎更新')
         stage = work / 'stage'
         with ZipFile(archive) as bundle:
             entries = bundle.infolist()
@@ -180,4 +195,8 @@ def install(root, current, models, device, log, cancelled, *, release, driver):
         temporary = marker.with_suffix('.tmp')
         temporary.write_text(tag, encoding='ascii')
         temporary.replace(marker)
+        try:
+            archive.unlink(missing_ok=True)
+        except OSError:
+            log("引擎已安装，已校验下载包暂时保留。")
     return final / 'bin' / 'tela.exe'

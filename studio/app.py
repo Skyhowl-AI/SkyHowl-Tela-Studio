@@ -92,7 +92,7 @@ from studio.mcp_server import (
     resolve_opaque_media_id,
 )
 
-STUDIO_VERSION = "0.2.2"
+STUDIO_VERSION = "0.2.3"
 APP_NAME = "SkyHowl Tela Studio"
 RECOMMENDED_TELA_VERSION = "0.5.1"
 BEST_TELA_VERSION = "0.5.16"
@@ -6457,12 +6457,16 @@ def api_studio_update() -> dict[str, Any]:
 
 
 @app.get("/api/tela-engine-update")
-def api_tela_engine_check():
+def api_tela_engine_check(recommended_only: bool = False):
     if os.name != "nt":
         return {"supported": False}
     try:
-        release = auto_update.release_info(engine_update.REPO)
         current = get_tela_version()
+        recommended_tag = f"v{BEST_TELA_VERSION}"
+        if recommended_only and release_version(current) >= release_version(recommended_tag):
+            return {"supported": True, "current": current, "available": False,
+                    "latest": recommended_tag, "recommended": BEST_TELA_VERSION}
+        release = auto_update.release_info(engine_update.REPO, recommended_tag if recommended_only else None)
         driver = engine_update.nvidia_driver(_find_nvidia_smi())
         _, build = engine_update.windows_asset(release, driver)
         return {"driver": driver, "build": build, "recommended": BEST_TELA_VERSION, "supported": True, "current": current, "latest": release["tag_name"],
@@ -6473,7 +6477,7 @@ def api_tela_engine_check():
 
 
 @app.post("/api/tela-engine-update")
-def api_tela_engine_install(request: Request, rollback: bool = False, tag: str = ""):
+def api_tela_engine_install(request: Request, rollback: bool = False, tag: str = "", recommended_only: bool = False):
     origin = urlparse(request.headers.get("origin", ""))
     if (request.headers.get("x-skyhowl-update") != "1" or
             origin.scheme not in ("http", "https") or origin.netloc != request.headers.get("host")):
@@ -6489,7 +6493,10 @@ def api_tela_engine_install(request: Request, rollback: bool = False, tag: str =
             TELA_EXE = BUNDLED_TELA_EXE
         else:
             cfg = load_config()
-            release = auto_update.release_info(engine_update.REPO)
+            recommended_tag = f"v{BEST_TELA_VERSION}"
+            if recommended_only and tag != recommended_tag:
+                raise ValueError("推荐版本已变化，请重新检查引擎更新")
+            release = auto_update.release_info(engine_update.REPO, recommended_tag if recommended_only else None)
             if release["tag_name"] != tag:
                 raise ValueError("官方版本已变化，请重新检查引擎更新")
             TELA_EXE = engine_update.install(
@@ -6519,8 +6526,9 @@ def api_install_update(request: Request):
         raise HTTPException(status_code=403, detail="请在 Studio 设置中发起更新")
     if _UVICORN_SERVER is None:
         raise HTTPException(status_code=503, detail="当前启动方式不支持自动重启，请使用 Studio 启动器")
+    queue = QUEUE_CTRL.snapshot()
     with TASKS.lock:
-        if TASKS.running or QUEUE_CTRL.is_any_busy():
+        if TASKS.running or QUEUE_CTRL.is_any_busy() or queue.get("pending_count"):
             raise HTTPException(status_code=409, detail="请等待当前任务完成后再更新")
         if update_in_progress():
             raise HTTPException(status_code=409, detail="正在更新，请稍候")

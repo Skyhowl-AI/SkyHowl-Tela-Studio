@@ -30,10 +30,13 @@ def write_status(path, **value):
     temporary.replace(path)
 
 
-def release_info(repo):
+def release_info(repo, tag=None):
     if not re.fullmatch(r'[A-Za-z0-9-]+/[A-Za-z0-9_.-]+', repo):
         raise ValueError('GitHub 发布仓库未配置')
-    response = requests.get(f'https://api.github.com/repos/{repo}/releases/latest', timeout=(5, 15), allow_redirects=False)
+    if tag is not None and not re.fullmatch(r'v\d+\.\d+\.\d+', tag):
+        raise ValueError('无效的正式版本号')
+    endpoint = f'tags/{tag}' if tag else 'latest'
+    response = requests.get(f'https://api.github.com/repos/{repo}/releases/{endpoint}', timeout=(5, 15), allow_redirects=False)
     response.raise_for_status()
     data = response.json()
     version(data['tag_name'])
