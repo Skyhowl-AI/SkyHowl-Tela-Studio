@@ -983,6 +983,22 @@
   html[data-theme="dark"] .ref-pop .ri .tg { background: var(--soft); color: #93C5FD; }
   html[data-theme="dark"] .rcard.active,
   html[data-theme="dark"] .vtcard.active { color: #FFFFFF; }
+  .update-overview {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+  .update-versions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+    font-size: 13px;
+  }
+  .update-versions > span { white-space: nowrap; }
+  #combinedUpdateStatus:not(:empty) { margin-top: 4px; overflow-wrap: anywhere; }
+  #oneClickUpdate { width: auto; white-space: nowrap; }
 </style>
 <link rel="stylesheet" href="/static/i18n.css" />
 <script src="/static/i18n.js"></script>
@@ -2930,9 +2946,15 @@
 
       <!-- Tab 4: Updates -->
       <div class="cfg-pane hidden" id="cfgPane-update">
-        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
-          <button class="btn btn-primary" id="oneClickUpdate" style="width:auto;" onclick="updateSkyHowl()">更新</button>
-          <span class="sub" id="combinedUpdateStatus" role="status"></span>
+        <div class="update-overview">
+          <div>
+            <div class="update-versions">
+              <span>STS <strong class="mono" id="currentStsVersion">—</strong></span>
+              <span>Tela <strong class="mono" id="currentTelaVersion">—</strong></span>
+            </div>
+            <div class="sub" id="combinedUpdateStatus" role="status"></div>
+          </div>
+          <button class="btn btn-primary" id="oneClickUpdate" onclick="updateSkyHowl()">更新</button>
         </div>
         <details>
           <summary>更多更新选项</summary>
@@ -3408,6 +3430,7 @@ async function updateRecommendedEngine(status, studioInstalled) {
   status.textContent = '正在检查推荐的 Tela 引擎…';
   const url = '/api/tela-engine-update?recommended_only=true';
   const engine = await apiJson(url);
+  if (engine.current) document.getElementById('currentTelaVersion').textContent = engine.current;
   const prefix = studioInstalled ? 'STS 已更新。' : '';
   if (!engine.supported || !engine.available) {
     status.textContent = prefix + (engine.supported ? 'Tela 已达到推荐版本。' : 'Tela 自动更新仅支持 Windows。');
@@ -3422,6 +3445,7 @@ async function updateRecommendedEngine(status, studioInstalled) {
     if (!task.running || task.task_type !== 'engine_update') {
       const result = await apiJson(url);
       if (!result.available) {
+        document.getElementById('currentTelaVersion').textContent = result.current;
         status.textContent = prefix + 'Tela 已更新至 ' + result.current + '。';
         return;
       }
@@ -3587,6 +3611,8 @@ async function loadStatus() {
   try {
     appStatus = await apiJson('/api/status');
     document.getElementById('verTag').textContent = 'v' + (appStatus.version || '0.2.3');
+    document.getElementById('currentStsVersion').textContent = document.getElementById('verTag').textContent;
+    document.getElementById('currentTelaVersion').textContent = appStatus.env?.doctor?.tela_version || '—';
     const savedUiMode = appStatus.config?.user_ui_mode;
     if (savedUiMode && !window._booted) mode = savedUiMode === 'pro' ? 'pro' : 'beginner';
     if (!window._booted) {
