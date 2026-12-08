@@ -22,33 +22,39 @@ SkyHowl provides the interface for configuring inputs, managing models, and moni
 ## Install and update
 
 1. Download and extract the full ZIP from GitHub Releases.
-2. Extract the official Tela Windows archive using the layout below. Use an FFmpeg build with `libx264`.
+2. Extract the official Tela Windows archive using the fresh-install instructions below. Use an FFmpeg build with `libx264`.
 3. Launch **启动 SkyHowl Tela.cmd**. Keep the background console open while using the app.
 4. Open **Model Manager** to select existing ComfyUI models or download the required H3 weights.
 5. STS v0.2.1 can update in Settings. For v0.1.x, extract the release ZIP and run its `Update SkyHowl.cmd` once. Select the `app` subfolder if your installation separates `app` and `outputs`. See [update and recovery instructions](./SKYHOWL.md#就地更新).
 
 ### Directory layout
 
-Use the folder containing **启动 SkyHowl Tela.cmd** as the installation root. For a fresh GitHub installation, extract the Studio ZIP, then merge the contents of the official Tela Windows archive into that folder, keeping its runtime files in their original relative locations.
+**Fresh install from GitHub ZIP.** The extracted ZIP uses a flat layout. The launcher sits alongside `studio`. Merge the official Tela Windows archive at that level and keep `bin`, `assets`, and `presets` in their original relative locations.
+
+**Organized Windows install.** If the outer folder contains both `app` and `outputs`, use this layout.
 
 ```text
 SkyHowl-Tela-Studio\
 ├── 启动 SkyHowl Tela.cmd
-├── Update SkyHowl.cmd
-├── studio\
-├── bin\
-│   ├── tela.exe
-│   ├── ffmpeg.exe
-│   └── ffprobe.exe
-├── assets\
-├── presets\
-├── python_embeded\
-├── model\
-├── studio_config.json
-└── outputs\
+├── README.md
+├── outputs\
+└── app\
+    ├── 启动 SkyHowl Tela.cmd
+    ├── Update SkyHowl.cmd
+    ├── studio\
+    ├── bin\                 tela.exe, ffmpeg.exe, ffprobe.exe
+    ├── engines\             Installed Tela engine versions
+    ├── assets\
+    ├── presets\
+    ├── python_embeded\
+    ├── model\               Optional local model directory
+    ├── outputs\             Junction to the outer outputs folder
+    ├── support\             Documentation, licenses, and maintenance files
+    ├── studio_config.json
+    └── tela_engine.txt       Selected Tela engine version
 ```
 
-Place FFmpeg and FFprobe in `bin\` or make them available on `PATH`. `python_embeded\` can be prepared on first launch. Studio creates `studio_config.json` when settings are saved and stores generated media in `outputs\`. The local `model\` folder is optional when you link an external model directory. Engine updates installed from Settings go into `engines\<version>\`, and `tela_engine.txt` identifies the active engine.
+Launch Studio using the outer launcher script. Select `app` as the target for manual updates. When installing the bundled Tela engine manually, merge the official archive into `app`. The outer `outputs` folder contains the generated files, and `app\outputs` points to the same location. You can link an external model directory in Model Manager.
 
 ## Key Features
 

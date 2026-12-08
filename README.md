@@ -22,33 +22,39 @@ SkyHowl 提供参数设置、模型管理和任务监控界面，调用 [Tela �
 ## 安装与更新
 
 1. 下载并解压 GitHub Releases 的完整 ZIP。
-2. 下载官方 Tela Windows 引擎包，按下方目录树解压。准备含 `libx264` 的 FFmpeg。
+2. 下载官方 Tela Windows 引擎包，按下方「GitHub ZIP 全新安装」的说明解压。准备含 `libx264` 的 FFmpeg。
 3. 双击 **启动 SkyHowl Tela.cmd**，使用期间保持后台窗口开启。
 4. 打开「模型管家」，关联已有 ComfyUI 模型目录或按需下载 H3 模型。
 5. STS v0.2.1 可在「设置 → 软件更新」直接更新。v0.1.x 请先解压正式 ZIP，运行包里的 `Update SkyHowl.cmd` 进行一次手动升级。若安装根目录已整理为 `app` 和 `outputs`，请选择 `app`。详见 [升级和回退说明](./SKYHOWL.md#就地更新)。
 
 ### 目录结构
 
-以 **启动 SkyHowl Tela.cmd** 所在的文件夹为安装根目录。用 GitHub 包全新安装时，先解压 Studio，再把官方 Tela Windows 压缩包解压出来的内容合并到这个目录，保持引擎运行文件的相对位置。
+**GitHub ZIP 全新安装。** ZIP 解压后是平铺结构，启动脚本与 `studio` 同级。将官方 Tela Windows 包的内容合并到这一层，保持 `bin`、`assets` 和 `presets` 的相对位置。
+
+**已整理的 Windows 安装。** 如果外层同时有 `app` 和 `outputs`，目录如下。
 
 ```text
 SkyHowl-Tela-Studio\
 ├── 启动 SkyHowl Tela.cmd
-├── Update SkyHowl.cmd
-├── studio\
-├── bin\
-│   ├── tela.exe
-│   ├── ffmpeg.exe
-│   └── ffprobe.exe
-├── assets\
-├── presets\
-├── python_embeded\
-├── model\
-├── studio_config.json
-└── outputs\
+├── README.md
+├── outputs\
+└── app\
+    ├── 启动 SkyHowl Tela.cmd
+    ├── Update SkyHowl.cmd
+    ├── studio\
+    ├── bin\                 tela.exe、ffmpeg.exe、ffprobe.exe
+    ├── engines\             已安装的 Tela 更新版本
+    ├── assets\
+    ├── presets\
+    ├── python_embeded\
+    ├── model\               可选的本地模型目录
+    ├── outputs\             指向外层 outputs 的目录联接
+    ├── support\             文档、许可和维护资料
+    ├── studio_config.json
+    └── tela_engine.txt       当前选中的 Tela 更新版本
 ```
 
-FFmpeg 和 FFprobe 可放在 `bin\`，也可通过系统 `PATH` 使用。`python_embeded\` 可由首次启动准备，保存设置后生成 `studio_config.json`，成片保存在 `outputs\`。在「模型管家」关联外部模型目录时，可以省略本地 `model\`。通过设置更新引擎后，新版本保存在 `engines\<版本号>\`，Studio 通过 `tela_engine.txt` 记录当前启用的引擎。
+双击外层启动脚本即可。手动更新时，将 `app` 作为目标目录。若手动安装 Tela 基础引擎，将官方包合并到 `app`。外层 `outputs` 是实际作品目录，`app\outputs` 指向同一位置。可在模型管家关联外部模型目录。
 
 ## 主要功能
 
