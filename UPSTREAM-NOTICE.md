@@ -1,6 +1,6 @@
 # Upstream attribution and changes
 
-SkyHowl Tela Studio is an independent derivative of [Tela H3 Studio](https://github.com/panxxpan/Tela-H3-Studio) by Shawll (panxxpan). This version incorporates changes from the upstream [v0.3.7 release](https://github.com/panxxpan/Tela-H3-Studio/releases/tag/v0.3.7). The upstream copyright and Source-Available Community License v1.0 are preserved in [LICENSE](LICENSE).
+SkyHowl Tela Studio is an independent derivative of [Tela H3 Studio](https://github.com/panxxpan/Tela-H3-Studio) by Shawll (panxxpan). This version incorporates changes from the upstream [v0.4.3 release](https://github.com/panxxpan/Tela-H3-Studio/releases/tag/v0.4.3). The upstream copyright and Source-Available Community License v1.0 are preserved in [LICENSE](LICENSE).
 
 | Files | SkyHowl changes |
 | --- | --- |

@@ -1,4 +1,4 @@
-# SkyHowl Tela Studio v0.1.8
+# SkyHowl Tela Studio v0.2.2
 
 [中文](./README.md)
 
@@ -25,7 +25,7 @@ SkyHowl provides the interface for configuring inputs, managing models, and moni
 2. Extract the official Tela Windows archive using the layout below. Use an FFmpeg build with `libx264`.
 3. Launch **启动 SkyHowl Tela.cmd**. Keep the background console open while using the app.
 4. Open **Model Manager** to select existing ComfyUI models or download the required H3 weights.
-5. From v0.1.6 onward, use Settings → Check Update → Update Now. Studio downloads, verifies, backs up, restarts and reloads automatically. Finish active tasks first. v0.1.5 and older require one manual upgrade using the script below. See [update and recovery instructions](./SKYHOWL.md#就地更新).
+5. STS v0.2.1 can update in Settings. For v0.1.x, extract the release ZIP and run its `Update SkyHowl.cmd` once. Select the `app` subfolder if your installation separates `app` and `outputs`. See [update and recovery instructions](./SKYHOWL.md#就地更新).
 
 ### Directory layout
 

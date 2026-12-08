@@ -1,4 +1,4 @@
-# SkyHowl Tela Studio v0.1.8
+# SkyHowl Tela Studio v0.2.2
 
 [English](./README.en.md)
 
@@ -25,7 +25,7 @@ SkyHowl 提供参数设置、模型管理和任务监控界面，调用 [Tela �
 2. 下载官方 Tela Windows 引擎包，按下方目录树解压。准备含 `libx264` 的 FFmpeg。
 3. 双击 **启动 SkyHowl Tela.cmd**，使用期间保持后台窗口开启。
 4. 打开「模型管家」，关联已有 ComfyUI 模型目录或按需下载 H3 模型。
-5. 从 v0.1.6 起，可在「设置 → 检查更新 → 立即更新」完成后续升级。程序自动下载、校验、备份、重启并刷新页面；运行任务期间不能更新。v0.1.5 及更早版本需先用下述脚本升级一次。 详见 [升级和回退说明](./SKYHOWL.md#就地更新)。
+5. STS v0.2.1 可在「设置 → 软件更新」直接更新。v0.1.x 请先解压正式 ZIP，运行包里的 `Update SkyHowl.cmd` 进行一次手动升级。若安装根目录已整理为 `app` 和 `outputs`，请选择 `app`。详见 [升级和回退说明](./SKYHOWL.md#就地更新)。
 
 ### 目录结构
 

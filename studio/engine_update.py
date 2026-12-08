@@ -9,10 +9,37 @@ import stat
 import subprocess
 import tempfile
 from zipfile import ZipFile
-from studio.auto_update import download, release_info, version
+from studio.auto_update import download, version
 
 REPO = 'sfumato-ai/tela'
 ASSET = 'tela-windows-x86_64.zip'
+
+
+def windows_asset(release, driver):
+    names = {asset["name"]: asset for asset in release["assets"]}
+    match = re.match(r"^(\d+)\.", driver)
+    branch = int(match.group(1)) if match else 0
+    if branch >= 580 and "tela-windows-x86_64-cu134.zip" in names:
+        return names["tela-windows-x86_64-cu134.zip"], "cu134"
+    if "tela-windows-x86_64-cu128.zip" in names:
+        return names["tela-windows-x86_64-cu128.zip"], "cu128"
+    if ASSET in names:
+        return names[ASSET], ""
+    raise ValueError("官方版本没有适用的 Windows 引擎包")
+
+
+def nvidia_driver(smi):
+    if smi:
+        try:
+            output = subprocess.check_output(
+                [smi, "--query-gpu=driver_version", "--format=csv,noheader"],
+                timeout=5, encoding="utf8", stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            return next(iter(output.split()), "")
+        except (OSError, subprocess.SubprocessError, UnicodeError):
+            pass
+    return ""
 
 
 def selected(root):
@@ -27,12 +54,63 @@ def selected(root):
     return None
 
 
-def install(root, current, models, device, log, cancelled):
-    release = release_info(REPO)
+def probe_doctor(exe, models, device, *, cwd, env, timeout, log=None):
+    def run(model_path, proc_env):
+        args = [str(exe), "doctor", "--json", "--device", str(device)]
+        if model_path:
+            args += ["--models", str(model_path)]
+        return subprocess.run(
+            args, cwd=cwd, env=proc_env, timeout=timeout,
+            capture_output=True, encoding="utf8", errors="replace",
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+
+    report = run(models, env)
+    if os.name != "nt" or "invalid UTF-8 byte" not in report.stderr:
+        return report
+
+    # Tela's Windows model scanner can pass legacy-code-page filenames to its JSON serializer.
+    # Use an empty model root for hardware diagnostics. Renders still use the configured paths.
+    if log:
+        log("Tela 模型扫描遇到非 UTF-8 文件名，改用隔离目录检查 GPU 和媒体组件。")
+    isolated_env = dict(env)
+    with tempfile.TemporaryDirectory(dir=cwd, prefix="doctor-empty-", ignore_cleanup_errors=True) as empty:
+        isolated_env["TELA_MODELS"] = empty
+        isolated_env["COMFYUI_MODELS"] = "off"
+        return run(empty, isolated_env)
+
+
+def check_doctor(probe, log):
+    try:
+        report = json.loads(probe.stdout)
+    except ValueError as exc:
+        detail = (probe.stderr or probe.stdout).strip()[:600]
+        raise ValueError(f"Tela doctor 未返回 JSON（退出码 {probe.returncode}）：{detail}") from exc
+    if not isinstance(report, dict):
+        raise ValueError("Tela doctor 返回的 JSON 格式不正确")
+    gpu = report.get("gpu") or {}
+    media = report.get("media") or {}
+    models = report.get("models") or {}
+    checkpoints = len(models.get("checkpoints") or [])
+    log(f"Tela doctor 退出码 {probe.returncode} · ABI {report.get('abi_version', '?')} · "
+        f"GPU {'正常' if gpu.get('ok') else '失败'} · "
+        f"FFmpeg {'正常' if media.get('ffmpeg') else '缺失'} · "
+        f"FFprobe {'正常' if media.get('ffprobe') else '缺失'} · 检查点 {checkpoints}")
+    if probe.stderr.strip():
+        log(f"Tela doctor：{probe.stderr.strip()[:600]}")
+    if not gpu.get("ok") or not all(media.get(tool) for tool in ("ffmpeg", "ffprobe")):
+        raise ValueError("新引擎 GPU 或媒体自检失败，见任务日志")
+    if probe.returncode == 1 and "checkpoints" in models and not checkpoints:
+        log("Tela doctor 未识别到检查点。Studio 会按自身模型配置传入文件，请先运行短片试生成。")
+    elif probe.returncode:
+        raise ValueError(f"Tela doctor 自检失败（退出码 {probe.returncode}），见任务日志")
+
+
+def install(root, current, models, device, log, cancelled, *, release, driver):
     tag = release['tag_name']
     if version(tag) <= version(current):
         raise ValueError('Tela 已是最新版本')
-    asset = next(a for a in release['assets'] if a['name'] == ASSET)
+    asset, build = windows_asset(release, driver)
     digest = asset.get('digest') or ''
     if not re.fullmatch(r'sha256:[a-f0-9]{64}', digest):
         raise ValueError('官方附件缺少 SHA-256')
@@ -41,9 +119,9 @@ def install(root, current, models, device, log, cancelled):
     final = engines / tag
     if final.exists():
         raise ValueError('该引擎版本目录已存在，请先检查目录')
-    with tempfile.TemporaryDirectory(dir=engines, prefix='download-') as work:
+    with tempfile.TemporaryDirectory(dir=engines, prefix='download-', ignore_cleanup_errors=True) as work:
         work = Path(work)
-        archive = work / ASSET
+        archive = work / asset["name"]
         reported = -1
         def progress(size, total):
             nonlocal reported
@@ -53,7 +131,7 @@ def install(root, current, models, device, log, cancelled):
             if step != reported:
                 reported = step
                 log(f'已下载 {size // (1024**2)} MB' + (f' / {total // (1024**2)} MB' if total else ''))
-        log(f'正在下载官方 Tela {tag}')
+        log(f'正在下载官方 Tela {tag} {build}（驱动 {driver or "未识别"}）')
         download(f'https://api.github.com/repos/{REPO}/releases/assets/{int(asset["id"])}',
                  archive, 2 * 1024**3, progress, deadline_seconds=1800)
         checksum = hashlib.sha256()
@@ -82,16 +160,19 @@ def install(root, current, models, device, log, cancelled):
         exe = matches[0]
         env = dict(os.environ, PATH=str(root / 'bin') + os.pathsep + os.environ.get('PATH', ''))
         def run(args):
-            return subprocess.check_output([str(exe), *args], cwd=exe.parent,
-                                           env=env, timeout=60, encoding='utf8')
-        if f'tela {tag[1:]} ' not in run(['--version']):
-            raise ValueError('引擎版本校验失败')
-        args = ['doctor', '--json', '--device', str(device)]
-        if models:
-            args += ['--models', models]
-        doctor = json.loads(run(args))
-        if not doctor.get('gpu', {}).get('ok') or not all(doctor.get('media', {}).get(k) for k in ('ffmpeg', 'ffprobe')):
-            raise ValueError('新引擎 GPU 或媒体自检失败')
+            return subprocess.run(
+                [str(exe), *args], cwd=exe.parent, env=env, timeout=90,
+                capture_output=True, encoding="utf8", errors="replace",
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+
+        version_probe = run(["--version"])
+        if version_probe.returncode or not re.search(
+            rf"\btela\s+{re.escape(tag[1:])}(?:\s|$)", version_probe.stdout
+        ):
+            raise ValueError(f"Tela 版本自检失败：{version_probe.stderr.strip()[:500]}")
+        probe = probe_doctor(exe, models, device, cwd=exe.parent, env=env, timeout=90, log=log)
+        check_doctor(probe, log)
         if cancelled():
             raise RuntimeError('已取消引擎更新')
         exe.parent.parent.rename(final)
