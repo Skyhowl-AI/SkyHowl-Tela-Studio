@@ -1,4 +1,4 @@
-# SkyHowl Tela Studio v0.2.3
+# SkyHowl Tela Studio v0.2.4
 
 [English](./README.en.md)
 
@@ -14,7 +14,7 @@ SkyHowl 提供参数设置、模型管理和任务监控界面，调用 [Tela �
 
 - Windows 10 或 11，NVIDIA 显卡，显存 6GB 起步。tela 的预编译包面向 sm_86、sm_89、sm_120 三种架构（RTX 30、40、50 系），能否运行以 [tela 的说明](https://github.com/sfumato-ai/tela) 为准。
 - 显卡驱动需支持 CUDA 12.8 或更高版本（Windows 推荐 572+ 驱动）。
-- 硬盘留出 50GB 以上放模型。电脑里已有 ComfyUI 模型的，可在「模型管家」中零空间安全复用（仅硬链接 MiniMax-H3 文件，不污染其他模型）。
+- 硬盘留出 50GB 以上放模型。电脑里已有 ComfyUI 模型的，可在「模型管家」中关联并只读扫描 MiniMax-H3 模型子目录。
 - 物理内存不超过 32GB 的电脑，建议把 Windows 虚拟内存设为 45GB–65GB（放在固态硬盘上），界面会自动读取本机真实可用提交内存给出防爆提醒。
 - Python 3.9 以上。没装也没关系，首次启动会自动下载免安装版 Python 3.12。
 - 到 [tela Releases](https://github.com/sfumato-ai/tela/releases) 下载 Windows 压缩包 `tela-windows-x86_64.zip` 并解压。本项目面向 **tela v0.4.7+** 开发。

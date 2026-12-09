@@ -1,0 +1,341 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const root = path.resolve(__dirname, '..');
+const read = name => fs.readFileSync(path.join(root, name), 'utf8');
+
+// A small DOM fixture exercises the actual localization runtime without browser dependencies.
+class TextNode {
+  constructor(value) { this.nodeType = 3; this.nodeValue = value; this.childNodes = []; }
+  get textContent() { return this.nodeValue; }
+}
+class Element {
+  constructor(tag = 'div', attrs = {}, children = []) {
+    this.nodeType = 1; this.tagName = tag.toUpperCase(); this.attrs = { ...attrs };
+    this.dataset = { language: attrs['data-language'] }; this.childNodes = children;
+    children.forEach(child => { child.parentElement = this; });
+    this.value = ''; this.checked = false;
+  }
+  matches(selectors) {
+    return selectors.split(',').some(s => s[0] === '#' ? this.attrs.id === s.slice(1)
+      : s[0] === '[' ? Object.hasOwn(this.attrs, s.slice(1,-1)) : this.tagName.toLowerCase() === s);
+  }
+  closest(selectors) { return this.matches(selectors) ? this : this.parentElement?.closest(selectors); }
+  hasAttribute(key) { return Object.hasOwn(this.attrs, key); }
+  getAttribute(key) { return this.attrs[key] ?? null; }
+  setAttribute(key,value) { this.attrs[key] = value; }
+  get textContent() { return this.childNodes.map(c => c.textContent).join(''); }
+}
+async function fixture(saved, storageBlocked = false) {
+  const listeners = {}; const storage = new Map(saved ? [['tela.ui.language', saved]] : []);
+  const label = new Element('button', { title: '保存设置' }, [new TextNode('设置')]);
+  const prompt = new Element('textarea', { placeholder: '描述画面与声音' }, [new TextNode('视频生成：一只猫')]);
+  prompt.value = '视频生成：一只猫';
+  const select = new Element('select', {}, [new Element('option', {value:'auto'}, [new TextNode('自动')])]);
+  select.value = 'auto';
+  const skip = new Element('span', {'data-i18n-skip':''}, [new TextNode('视频生成.png')]);
+  const cli = new Element('pre', {id:'pCliOut'}, [new TextNode('--prompt 视频生成')]);
+  const close = new Element('button', {'data-i18n-key':'action.close'}, [new TextNode('关闭')]);
+  const langButtons = ['zh-CN','zh-TW','en'].map(locale => new Element('button', {'data-language':locale}));
+  const body = new Element('body', {}, [label,prompt,select,skip,cli,close,...langButtons]);
+  let callback;
+  const context = vm.createContext({
+    console, window: {}, document: {body,documentElement:{},querySelectorAll:()=>langButtons,
+      addEventListener:(name,fn)=>{listeners[name]=fn;}},
+    localStorage: {getItem:key=>{if(storageBlocked) throw Error('blocked'); return storage.get(key);},
+      setItem:(key,value)=>{if(storageBlocked) throw Error('blocked'); storage.set(key,value);}},
+    MutationObserver: class {constructor(fn){callback=fn;} observe(){} disconnect(){}},
+    fetch: async url=>({ok:true,json:async()=>JSON.parse(read('studio'+url.replace('/static','/static')))})
+  });
+  vm.runInContext(read('studio/static/i18n.js'),context);
+  await context.window.I18n.ready; await listeners.DOMContentLoaded();
+  return {i18n:context.window.I18n,context,storage,label,prompt,select,skip,cli,close,body,
+    mutate:changes=>callback(changes)};
+}
+
+test('Chinese default, immediate switching, exact restoration, values and identifiers untouched',async()=>{
+  const f=await fixture();
+  assert.equal(f.i18n.language,'zh-CN'); assert.equal(f.label.textContent,'设置');
+  for(let i=0;i<3;i++) {
+    f.i18n.setLanguage('en'); assert.equal(f.label.textContent,'Settings');
+    assert.equal(f.label.getAttribute('title'),'Save settings');
+    assert.equal(f.prompt.getAttribute('placeholder'),'Video Prompt');
+    assert.equal(f.close.textContent,'Close');
+    assert.equal(f.prompt.value,'视频生成：一只猫'); assert.equal(f.prompt.textContent,'视频生成：一只猫');
+    assert.equal(f.select.value,'auto'); assert.equal(f.select.childNodes[0].getAttribute('value'),'auto');
+    assert.equal(f.skip.textContent,'视频生成.png'); assert.equal(f.cli.textContent,'--prompt 视频生成');
+    f.i18n.setLanguage('zh-CN'); assert.equal(f.label.textContent,'设置');
+    assert.equal(f.label.getAttribute('title'),'保存设置'); assert.equal(f.close.textContent,'关闭');
+  }
+});
+test('saved locale survives a new session; invalid or blocked storage has a Chinese fallback',async()=>{
+  const f=await fixture(); f.i18n.setLanguage('en');
+  assert.equal((await fixture(f.storage.get('tela.ui.language'))).label.textContent,'Settings');
+  assert.equal((await fixture('invalid')).i18n.language,'zh-CN');
+  const blocked=await fixture('en',true); blocked.i18n.setLanguage('en');
+  assert.equal(blocked.label.textContent,'Settings');
+});
+test('dynamic API messages, attributes and button restoration retain their Chinese source',async()=>{
+  const f=await fixture('en');
+  f.label.childNodes[0].nodeValue='任务已完成';
+  f.mutate([{type:'characterData',target:f.label.childNodes[0]}]);
+  assert.equal(f.label.textContent,'Task complete');
+  assert.equal(f.i18n.sourceText(f.label),'任务已完成');
+  f.label.setAttribute('title','模型管家');
+  f.mutate([{type:'attributes',target:f.label}]);
+  assert.equal(f.label.getAttribute('title'),'Models');
+  const added=new Element('span',{},[new TextNode('请先配置模型目录')]);
+  added.parentElement=f.body; f.body.childNodes.push(added);
+  f.mutate([{type:'childList',addedNodes:[added]}]);
+  assert.equal(added.textContent,'Set a model folder first.');
+  f.i18n.setLanguage('zh-CN'); assert.equal(added.textContent,'请先配置模型目录');
+  assert.equal(f.label.getAttribute('title'),'模型管家');
+});
+test('prompts in logs and status, custom names, filenames, paths and model IDs remain verbatim',async()=>{
+  const {i18n}=await fixture('en');
+  const raw='[12:00:00] [PROMPT UTF-8] 视频生成：一只猫\n设置：English prompt';
+  assert.equal(i18n.text(i18n.taskText(raw)),raw);
+  assert.equal(i18n.text('已应用流派：'+i18n.protect('视频生成')),'Pipeline applied: 视频生成');
+  const name='视频生成.png'; assert.equal(i18n.text(name),name);
+  const filePath=String.raw`C:\模型\视频生成.png`;
+  assert.equal(i18n.text('找不到角色参考图：'+filePath),'Character reference image not found: '+filePath);
+  assert.equal(i18n.text('minimax_h3_ref2va_pruned_int8_convrot.safetensors'),'minimax_h3_ref2va_pruned_int8_convrot.safetensors');
+  i18n.setLanguage('zh-CN'); assert.equal(i18n.text(i18n.taskText(raw)),raw);
+});
+test('missing keys are reported, with visible source fallback',async()=>{
+  const {i18n}=await fixture('en'); assert.equal(i18n.text('未登记的翻译'),'未登记的翻译');
+  assert.ok(i18n.missing.has('未登记的翻译'));
+});
+test('English covers Chinese keys and complete source phrases',()=>{
+  const en=JSON.parse(read('studio/static/locales/en.json'));
+  const zh=JSON.parse(read('studio/static/locales/zh-CN.json'));
+  for (const key of Object.keys(zh)) assert.ok(Object.hasOwn(en, key), key);
+  // English can override complete phrases without adding duplicate entries to the source dictionary.
+  for (const key of Object.keys(en).filter(key => !Object.hasOwn(zh, key))) {
+    assert.match(key, /[\u3400-\u9fff]/, key);
+  }
+  for(const [key,value] of Object.entries(en)) {assert.ok(value.trim(),key);assert.ok(!/[\u3400-\u9fff]/.test(value),key);}
+  const html=read('studio/static/index.html').replace(/<div class="language-switch"[\s\S]*?<\/div>/,'');
+  for(const phrase of html.match(/[\u3400-\u9fff]+/g)||[]) assert.ok(Object.hasOwn(en,phrase),phrase);
+});
+test('generation payloads stay identical across languages for all tasks and modes',async()=>{
+  const f=await fixture(); const forms=new Map();
+  f.context.document.getElementById=id=>{
+    if(!forms.has(id)) forms.set(id,{value:'auto',checked:true});return forms.get(id);
+  };
+  f.context.window.addEventListener=()=>{};
+  const script=read('studio/static/index.html').match(/<script>([\s\S]*?)<\/script>/)[1];
+  f.context.I18n=f.i18n; vm.runInContext(script,f.context);
+  vm.runInContext("state.video.prompt='视频生成：猫';state.image.prompt='生图：猫';state.swap.customPrompt='换人：猫';state.swap.roleDesc='角色：猫'",f.context);
+  for(const mode of ['beginner','pro']) for(const task of ['image','video','swap']) {
+    vm.runInContext(`mode='${mode}';task='${task}'`,f.context);
+    f.i18n.setLanguage('zh-CN'); const before=vm.runInContext('JSON.stringify(buildTaskPayload(true))',f.context);
+    f.i18n.setLanguage('en'); const after=vm.runInContext('JSON.stringify(buildTaskPayload(true))',f.context);
+    assert.equal(after,before,mode+'/'+task);
+  }
+});
+
+test('Traditional Chinese labels and data survive language changes',async()=>{
+  const f=await fixture('zh-TW');
+  assert.equal(f.label.textContent,'設定');
+  assert.equal(f.label.getAttribute('title'),'儲存設定');
+  assert.equal(f.i18n.text('❌ 接口返回错误 (400)：'),'❌ API 回傳錯誤 (400)：');
+  assert.equal(f.i18n.text(f.i18n.protect('视频生成：猫')),'视频生成：猫');
+  assert.equal(f.i18n.text('猫.png'),'猫.png');
+  f.i18n.setLanguage('en'); f.i18n.setLanguage('zh-TW');
+  assert.equal(f.prompt.value,'视频生成：一只猫');
+  assert.equal(f.close.textContent,'關閉');
+  const load=locale=>JSON.parse(read('studio/static/locales/'+locale+'.json'));
+  assert.deepEqual(Object.keys(load('zh-TW')).sort(),Object.keys(load('zh-CN')).sort());
+});
+
+test('Beginner swap blur_mode syncs and drag-drop prevents navigation while uploading',async()=>{
+  const f=await fixture(); const forms=new Map(); const listeners={}; const uploaded=[];
+  f.context.document.getElementById=id=>{
+    if(!forms.has(id)) forms.set(id,{value:id==='psBlur'||id==='bSwapBlur'?'none':'auto',checked:true,classList:{toggle(){},add(){},remove(){}},querySelector:()=>null,appendChild(){},textContent:''});
+    return forms.get(id);
+  };
+  f.context.document.addEventListener=(type,fn)=>{(listeners[type]=listeners[type]||[]).push(fn);};
+  f.context.document.querySelectorAll=()=>[];
+  f.context.window.addEventListener=()=>{};
+  f.context.setTimeout=()=>{}; f.context.clearTimeout=()=>{};
+  f.context.FormData=class{constructor(){this.entries=[];} append(k,v){this.entries.push([k,v]);}};
+  f.context.fetch=async(url,opts)=>{
+    if(url==='/api/upload'){uploaded.push(opts);return{ok:true,json:async()=>({path:'/up/r.png',url:'/outputs/uploads/r.png',orig_name:'r.png',media_type:'image',meta:{}})};}
+    return{ok:true,json:async()=>({})};
+  };
+  const script=read('studio/static/index.html').match(/<script>([\s\S]*?)<\/script>/)[1];
+  f.context.I18n=f.i18n; vm.runInContext(script,f.context);
+
+  // 1. Beginner blur_mode sync & payload parity
+  vm.runInContext("mode='beginner';task='swap';syncSwapField('blur','head_only')",f.context);
+  assert.equal(forms.get('bSwapBlur').value,'head_only');
+  assert.equal(forms.get('psBlur').value,'head_only');
+  assert.equal(vm.runInContext("buildTaskPayload(true).blur_mode",f.context),'head_only');
+
+  // 2. Global drag-drop handler binds & blocks browser default navigation
+  vm.runInContext("bindDropZones()",f.context);
+  assert.ok(listeners.dragover?.length && listeners.drop?.length);
+  const dropEl={classes:new Set(),classList:{add:c=>dropEl.classes.add(c),remove:c=>dropEl.classes.delete(c)},contains:()=>false,getAttribute:a=>a==='onclick'?"pickFile('swapRole')":null};
+  const targetNode={closest:sel=>sel.includes('.drop')?dropEl:null};
+  let prevented=0,stopped=0;
+  const dt={types:['Files'],dropEffect:'',files:[{name:'role.png',type:'image/png'}]};
+  listeners.dragover[0]({target:targetNode,dataTransfer:dt,preventDefault:()=>{prevented++;}});
+  assert.equal(prevented,1); assert.equal(dt.dropEffect,'copy'); assert.ok(dropEl.classes.has('dragover'));
+  await listeners.drop[0]({target:targetNode,dataTransfer:dt,preventDefault:()=>{prevented++;},stopPropagation:()=>{stopped++;}});
+  assert.equal(prevented,2); assert.equal(stopped,1); assert.ok(!dropEl.classes.has('dragover'));
+  await new Promise(r=>setTimeout(r,20));
+  assert.equal(uploaded.length,1);
+  assert.equal(vm.runInContext("state.swap.rolePath",f.context),'/up/r.png');
+
+  // 3. Dropping outside a drop zone still prevents browser file:// navigation
+  let outerPrevented=0;
+  listeners.drop[0]({target:{closest:()=>null},dataTransfer:{types:['Files'],files:[{name:'x.png',type:'image/png'}]},preventDefault:()=>{outerPrevented++;},stopPropagation:()=>{}});
+  assert.equal(outerPrevented,1);
+});
+
+test('Storyboard Dual-Mode cleanly separates Frame+Text cuts and RefMod Pack mode plus v0.4.5 UI controls',async()=>{
+  const html=read('studio/static/index.html');
+  assert.ok(html.includes('<title>SkyHowl Tela Studio</title>'));
+  assert.ok(html.includes('id="bShotFirstDrop"')&&html.includes('id="bShotLastDrop"'));
+  assert.ok(html.includes('id="pShotFirstDrop"')&&html.includes('id="pShotLastDrop"'));
+  assert.ok(html.includes('id="bShotsModeSeg"')&&html.includes('id="pShotsModeSeg"'));
+  for(const smp of ['euler_ancestral','res_multistep','dpmpp_2m','dpmpp_2m_sde','er_sde','dpmpp_3m_sde']){
+    assert.ok(html.includes(`value="${smp}"`),`missing sampler option ${smp}`);
+  }
+
+  const vm=require('vm');
+  const f=await fixture(); const forms=new Map();
+  const makeCls=()=>({set:new Set(),toggle(c,force){const on=force===undefined?!this.set.has(c):!!force;if(on)this.set.add(c);else this.set.delete(c);return on;},add(...cs){cs.forEach(c=>this.set.add(c));},remove(...cs){cs.forEach(c=>this.set.delete(c));},contains(c){return this.set.has(c);}});
+  f.context.document.getElementById=id=>{
+    if(!forms.has(id)) forms.set(id,{id,value:'auto',checked:true,innerHTML:'',textContent:'',options:[],selectedOptions:[],dataset:{},classList:makeCls(),querySelector:()=>null,appendChild(){},getAttribute:()=>''});
+    return forms.get(id);
+  };
+  f.context.document.querySelectorAll=()=>[];
+  f.context.window.addEventListener=()=>{};
+  f.context.setTimeout=()=>{}; f.context.clearTimeout=()=>{};
+  f.context.FormData=class{};
+  f.context.fetch=async()=>({ok:true,json:async()=>({})});
+  f.context.I18n=f.i18n;
+  vm.runInContext(html.match(/<script>([\s\S]*?)<\/script>/)[1],f.context);
+
+  // Mode 1: Start/End Frames + Text Cuts (hides per-shot & global RefMod clutter)
+  vm.runInContext("appStatus={models:{available_refmods:[{name:'alice',concept:'character'}]}};setVidSubmode('shots');setShotsMode('frames');",f.context);
+  vm.runInContext("applyUploadedFile('vidFirst',{path:'/up/open.png',url:'/outputs/uploads/open.png',orig_name:'open.png',media_type:'image'});",f.context);
+  assert.ok(forms.get('bShotFirstDrop').innerHTML.includes('open.png'));
+  assert.ok(forms.get('pShotFirstDrop').innerHTML.includes('open.png'));
+
+  vm.runInContext("applyUploadedFile('shotFirst:1',{path:'/up/shot2.png',url:'/outputs/uploads/shot2.png',orig_name:'shot2.png',media_type:'image'});",f.context);
+  assert.equal(vm.runInContext("state.video.shots[1].first_frame",f.context),'/up/shot2.png');
+  assert.equal(vm.runInContext("state.video.shots[1].chain",f.context),false);
+  assert.ok(forms.get('pVidShotsList').innerHTML.includes("pickFile('shotFirst:0')"));
+  assert.ok(forms.get('pVidShotsList').innerHTML.includes('class="shot-mini-name"'));
+  assert.ok(!forms.get('bVidShotsList').innerHTML.includes("addShotRefmod"));
+  assert.ok(forms.get('bVidRefmodWrap').classList.contains('hidden'));
+  assert.ok(!forms.get('bShotsTopFrames').classList.contains('hidden'));
+
+  // Mode 2: Multi-Image Pack (RefMod) (hides per-shot frames & surfaces direct RefMod workflow)
+  vm.runInContext("setShotsMode('refmod');addShotRefmod(0,'alice');setShotRefmodStrength(0,0,0.8);",f.context);
+  assert.equal(vm.runInContext("state.video.shots[0].refmod[0]",f.context),'alice:0.8');
+  assert.ok(forms.get('bVidShotsList').innerHTML.includes("pickFile('shotRefmod:0')"));
+  assert.ok(forms.get('bVidShotsList').innerHTML.includes("addShotRefmod(0,this.value)"));
+  assert.ok(!forms.get('bVidShotsList').innerHTML.includes("pickFile('shotFirst:0')"));
+  assert.ok(forms.get('bShotsTopFrames').classList.contains('hidden'));
+  assert.ok(!forms.get('bVidRefmodWrap').classList.contains('hidden'));
+
+  // Ensure fixed renderRefmodLists() runs without ReferenceError and renders pills
+  vm.runInContext("state.video.refmods=[{name:'alice',strength:1.0,copies:1}];renderRefmodLists('video');",f.context);
+  assert.ok(forms.get('bvRefmodList').innerHTML.includes('alice'));
+
+  // Verify openRefmodModal target shot attachment tracking
+  vm.runInContext("openRefmodModal('video',{shotIdx:1,prefillRefs:[{path:'/up/a.png',url:'/up/a.png',name:'a.png',media_type:'image'}]});",f.context);
+  assert.equal(vm.runInContext("pendingShotRefmodAttach.shot === state.video.shots[1]",f.context),true);
+  assert.equal(vm.runInContext("refmodDraftRefs.length",f.context),1);
+  assert.ok(!forms.get('rmAutoTargetNote').classList.contains('hidden'));
+
+  assert.ok(html.indexOf('.drop.shot-mini-drop') > html.indexOf('.drop.filled'));
+});
+
+test('v0.4.5 multi-ref drag-reorder, Pika follow-shot-1 preservation, RefMod management, and Model Manager sorting',async()=>{
+  const html=read('studio/static/index.html');
+  const f=await fixture(); const forms=new Map();
+  const makeCls=()=>({set:new Set(),toggle(c,force){const on=force===undefined?!this.set.has(c):!!force;if(on)this.set.add(c);else this.set.delete(c);return on;},add(...cs){cs.forEach(c=>this.set.add(c));},remove(...cs){cs.forEach(c=>this.set.delete(c));},contains(c){return this.set.has(c);}});
+  const getEl=id=>{
+    if(!forms.has(id)) forms.set(id,{id,value:'auto',checked:true,open:false,innerHTML:'',textContent:'',options:[],selectedOptions:[],dataset:{},classList:makeCls(),listeners:{},addEventListener(n,fn){(this.listeners[n]=this.listeners[n]||[]).push(fn);},querySelector:()=>null,querySelectorAll:()=>[],appendChild(){},getAttribute:()=>''});
+    return forms.get(id);
+  };
+  f.context.document.getElementById=getEl;
+  f.context.document.querySelectorAll=()=>[];
+  f.context.window.addEventListener=()=>{};
+  f.context.setTimeout=()=>{}; f.context.clearTimeout=()=>{};
+  f.context.confirm=()=>true;
+  f.context.FormData=class{};
+  const calls=[];
+  f.context.fetch=async(url,opts)=>{calls.push({url,method:opts?.method||'GET'});return {ok:true,json:async()=>({ok:true,models:{available_refmods:[]},env:{doctor:{}}})};};
+  f.context.I18n=f.i18n;
+  vm.runInContext(html.match(/<script>([\s\S]*?)<\/script>/)[1],f.context);
+
+  // 1. Multi-ref mouse drag-to-reorder + <Picture N> renumbering across all 4 lists
+  vm.runInContext(`
+    state.image.refs=[{path:'/a.png',url:'/a.png',name:'first.png'},{path:'/b.png',url:'/b.png',name:'second.png'},{path:'/c.png',url:'/c.png',name:'third.png'}];
+    renderImgRefList();
+    reorderRefList('imgRef', 2, 0);
+    state.video.multiItems=[{path:'/v1.png',url:'/v1.png',name:'p1.png',media_type:'image'},{path:'/v2.png',url:'/v2.png',name:'p2.png',media_type:'image'}];
+    renderVidMultiList();
+    reorderRefList('vidMulti', 0, 1);
+    state.swap.extraRefs=[{path:'/s1.png',url:'/s1.png',name:'s1.png'},{path:'/s2.png',url:'/s2.png',name:'s2.png'}];
+    renderSwapExtraList();
+    reorderRefList('swapExtra', 1, 0);
+    refmodDraftRefs=[{path:'/r1.png',url:'/r1.png',name:'r1.png',media_type:'image'},{path:'/r2.png',url:'/r2.png',name:'r2.png',media_type:'image'}];
+    renderRefmodDraftList();
+    reorderRefList('refmodDraft', 0, 1);
+  `,f.context);
+  assert.equal(vm.runInContext("state.image.refs.map(x=>x.name).join(',')",f.context),'third.png,first.png,second.png');
+  assert.equal(vm.runInContext("state.video.multiItems.map(x=>x.name).join(',')",f.context),'p2.png,p1.png');
+  assert.equal(vm.runInContext("state.swap.extraRefs.map(x=>x.name).join(',')",f.context),'s2.png,s1.png');
+  assert.equal(vm.runInContext("refmodDraftRefs.map(x=>x.name).join(',')",f.context),'r2.png,r1.png');
+  assert.ok(forms.get('bImgRefList').innerHTML.includes('draggable="true" data-ref-group="imgRef"'));
+  assert.ok(forms.get('bImgRefList').innerHTML.includes('Picture 1'));
+
+  // 2. Bug 1: Pika role mapping across fl2va <-> ref2va + shots_follow_first payload
+  vm.runInContext(`
+    appStatus={models:{available_loras:[
+      {filename:'pika_fl2va.safetensors',role:'fl2va',size_gb:0.2},
+      {filename:'pika_ref2va.safetensors',role:'ref2va',size_gb:0.2}
+    ],available_dit:[],available_text_encoders:[],available_image_vaes:[],available_dwd_adapters:[],available_refmods:[]}};
+    task='video'; mode='pro';
+    state.video.submode='fl2va';
+    state.video.lora='pika_fl2va.safetensors';
+    setVidSubmode('shots');
+    setShotsMode('refmod');
+  `,f.context);
+  assert.equal(vm.runInContext("inferVideoTargetRoleJs()",f.context),'ref2va');
+  assert.equal(vm.runInContext("_findSameFamilyLoraForRole('pika_fl2va.safetensors','ref2va')",f.context),'pika_ref2va.safetensors');
+  assert.equal(vm.runInContext("buildTaskPayload(true).shots_follow_first",f.context),true);
+  vm.runInContext("syncShotsFollowFirst(false);",f.context);
+  assert.equal(vm.runInContext("buildTaskPayload(true).shots_follow_first",f.context),false);
+
+  // 3. Bug 2: string sh.refmod normalization + DELETE /api/refmods/{name}
+  vm.runInContext("state.video.shots=[{prompt:'test',seconds:5,refmod:'hero:0.7, side:0.5'}]; setShotRefmodStrength(0,1,0.9); removeShotRefmod(0,0);",f.context);
+  assert.equal(vm.runInContext("state.video.shots[0].refmod.join(',')",f.context),'side:0.9');
+  await vm.runInContext("deleteRefmodByName('hero')",f.context);
+  assert.ok(calls.some(c=>c.url==='/api/refmods/hero'&&c.method==='DELETE'));
+
+  // 4. Issue #14: Model Manager highlights missing required bundle items at top & opens details fold
+  vm.runInContext(`
+    appStatus={env:{ram_total_gb:64,ram_avail_gb:40,commit_total_gb:80,commit_avail_gb:50,ffmpeg_ok:true,cublas_ok:true,
+      doctor:{gpu_cc:89,is_blackwell:false,cc_supported:true,vram_total_gb:24,tela_version:'0.5.18',tela_caps:{text_nvfp4_ampere:true,best_version:'0.5.18'}}},
+      models:{catalog:[
+        {id:'optional_lora',name:'Optional',category:'loras',filename:'opt.safetensors',size_gb:0.2,installed:false,badge:'opt'},
+        {id:'video_vae_int8',name:'Video VAE',category:'vae',filename:'vvae.safetensors',size_gb:1.2,installed:false,badge:'core'}
+      ],available_dit:[],available_text_encoders:[]}};
+    mgrPkgs=new Set(['video']);
+    renderModelManager();
+  `,f.context);
+  assert.equal(forms.get('mgrDetailsFold').open,true);
+  const catHtml=forms.get('mgrCatalogList').innerHTML;
+  assert.ok(catHtml.includes('cat-row cat-req'));
+  assert.ok(catHtml.indexOf('Video VAE')<catHtml.indexOf('Optional'));
+});

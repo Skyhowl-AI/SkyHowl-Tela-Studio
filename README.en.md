@@ -1,4 +1,4 @@
-# SkyHowl Tela Studio v0.2.3
+# SkyHowl Tela Studio v0.2.4
 
 [中文](./README.md)
 
@@ -14,7 +14,7 @@ SkyHowl provides the interface for configuring inputs, managing models, and moni
 
 - Windows 10 or 11 with an NVIDIA GPU (6 GB VRAM minimum). Prebuilt tela binaries target `sm_86`, `sm_89`, and `sm_120` (RTX 30, 40, and 50 series).
 - NVIDIA driver supporting CUDA 12.8+ (572+ recommended on Windows).
-- At least 50 GB of free disk space for models (existing ComfyUI models can be safely reused via zero-space H3-only hardlinks).
+- At least 50 GB of free disk space for models (existing MiniMax-H3 models can be found in ComfyUI subfolders with a read-only scan).
 - For machines with 32 GB RAM or less, configure a 45–65 GB Windows page file on SSD. Tela Studio reads your real available commit memory and VRAM to provide live OOM guidance.
 - Python 3.9+ (automatically downloads portable Python 3.12 on first launch if missing).
 - Extract `tela-windows-x86_64.zip` from [tela Releases](https://github.com/sfumato-ai/tela/releases). Built for **tela v0.4.7+**.
