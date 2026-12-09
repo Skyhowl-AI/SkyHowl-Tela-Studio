@@ -8,7 +8,7 @@ SkyHowl 提供参数设置、模型管理和任务监控界面，调用 [Tela �
 
 ## 界面预览
 
-![SkyHowl Tela Studio 的视频生成专业模式](./docs/screenshots/skyhowl-studio-pro.png)
+![SkyHowl Tela Studio 中文视频生成界面](./docs/screenshots/skyhowl-studio-zh.png)
 
 ## 需要准备什么
 

@@ -8,7 +8,7 @@ SkyHowl provides the interface for configuring inputs, managing models, and moni
 
 ## Interface preview
 
-![SkyHowl Tela Studio video generation in Pro Mode](./docs/screenshots/skyhowl-studio-pro.png)
+![SkyHowl Tela Studio video workspace in English](./docs/screenshots/skyhowl-studio-en.png)
 
 ## Requirements
 
