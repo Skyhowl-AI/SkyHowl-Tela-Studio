@@ -21,5 +21,7 @@ with ZipFile(archive, "w", ZIP_DEFLATED) as output:
     for name in FILES:
         output.write(ROOT / name, f"SkyHowl-Tela-Studio-{VERSION}/{name}")
 with ZipFile(archive) as output:
-    assert output.testzip() is None and len(output.namelist()) == len(FILES)
+    expected = [f"SkyHowl-Tela-Studio-{VERSION}/{name}" for name in FILES]
+    if output.testzip() is not None or output.namelist() != expected or len(expected) != len(set(expected)):
+        raise ValueError("Release ZIP does not match the Studio updater file list")
 print(archive.name, hashlib.sha256(archive.read_bytes()).hexdigest())
