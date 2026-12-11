@@ -1,10 +1,17 @@
-# SkyHowl Tela Studio v0.2.4
+# SkyHowl Tela Studio v0.2.6
 
 [English](./README.en.md)
 
 SkyHowl Tela Studio 是 Windows 上的 MiniMax H3 本地创作台。支持文字、单图、多参考素材和首尾帧生成有声视频，也可以替换原视频中的人物、生成超清图片，并在作品画廊回看成片和复用参数。
 
 SkyHowl 提供参数设置、模型管理和任务监控界面，调用 [Tela 引擎](https://github.com/sfumato-ai/tela) 在 NVIDIA 显卡上运行推理。GitHub 的 ZIP 包含 Studio 应用，Tela 引擎、CUDA 运行库、FFmpeg 和模型权重需另行准备。
+
+## v0.2.6 更新
+
+- **长视频与故事板**：支持自定义时长、逐镜重抽、把上一镜尾帧用作下一镜首帧、按实际帧数拆镜导出，以及拼接已选镜头。
+- **高清超分**：提供独立超分工作台和生成后串联超分，支持 SeedVR2 与 RelayVSR，具体可用性取决于引擎和已安装的模型。
+- **创作控制**：增加 21:9，保留 2.39:1。内置 MiniMax H3 写词规范，支持多 LoRA、调度器预设和配方回填。
+- **界面与兼容**：重排四个工作台入口和顶部状态区。软件更新统一在设置页，修复中文路径和日志跟随。推荐 Tela v0.5.19。
 
 ## 界面预览
 
@@ -25,7 +32,7 @@ SkyHowl 提供参数设置、模型管理和任务监控界面，调用 [Tela �
 2. 下载官方 Tela Windows 引擎包，按下方「GitHub ZIP 全新安装」的说明解压。准备含 `libx264` 的 FFmpeg。
 3. 双击 **启动 SkyHowl Tela.cmd**，使用期间保持后台窗口开启。
 4. 打开「模型管家」，关联已有 ComfyUI 模型目录或按需下载 H3 模型。
-5. STS v0.2.3 起，在「设置 → 软件更新」点击一次「更新」，自动安装 STS 和推荐的 Tela 引擎。STS v0.2.1 起可在「设置 → 软件更新」直接更新。v0.1.x 请先解压正式 ZIP，运行包里的 `Update SkyHowl.cmd` 进行一次手动升级。若安装根目录已整理为 `app` 和 `outputs`，请选择 `app`。详见 [升级和回退说明](./SKYHOWL.md#就地更新)。
+5. **从 v0.2.5 或更早版本升级到 v0.2.6**：关闭 STS，解压新版正式 ZIP，运行新版包内的 `Update SkyHowl.cmd`，输入现有安装目录。分层安装请选择 `app`。这一步会补齐旧更新器清单里缺少的 H3 写词资源。已有 Tela v0.5.19 可继续使用。
 
 ### 目录结构
 
@@ -55,6 +62,7 @@ SkyHowl-Tela-Studio\
 ```
 
 双击外层启动脚本即可。手动更新时，将 `app` 作为目标目录。若手动安装 Tela 基础引擎，将官方包合并到 `app`。外层 `outputs` 是实际作品目录，`app\outputs` 指向同一位置。可在模型管家关联外部模型目录。
+
 
 ## 主要功能
 

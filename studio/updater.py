@@ -54,13 +54,26 @@ ALLOWED_DIR_PREFIXES: tuple[str, ...] = (
     "docs/",
 )
 
+H3_SKILL_BUNDLE_FILES: frozenset[str] = frozenset({
+    "studio/h3_prompt_skill.py",
+    "studio/skills/h3-prompt-writing/SKILL.md",
+    "studio/skills/h3-prompt-writing/references/base-en.txt",
+    "studio/skills/h3-prompt-writing/references/ref-en.txt",
+})
+
 REQUIRED_CORE_FILES: frozenset[str] = frozenset({
     "run_tela.py",
     "studio/__init__.py",
     "studio/app.py",
+    "studio/h3_prompt_skill.py",
+    "studio/skills/h3-prompt-writing/SKILL.md",
+    "studio/skills/h3-prompt-writing/references/base-en.txt",
+    "studio/skills/h3-prompt-writing/references/ref-en.txt",
     "studio/updater.py",
     "studio/i18n.py",
     "studio/model_registry.py",
+    "studio/task_queue.py",
+    "studio/mcp_server.py",
     "studio/bootstrap.ps1",
     "studio/static/index.html",
     "studio/static/i18n.js",
@@ -246,6 +259,7 @@ def validate_update_archive(
         raise ValueError("下载的文件不是有效的 Zip 压缩包，已中止更新。")
 
     entries: list[str] = []
+    entry_sizes: dict[str, int] = {}
     total_uncompressed = 0
     with zipfile.ZipFile(archive_path, "r") as zf:
         bad_member = zf.testzip()
@@ -269,6 +283,7 @@ def validate_update_archive(
                 raise ValueError("更新包解压体积超出安全上限，已中止更新。")
 
             entries.append(rel)
+            entry_sizes[rel] = max(0, int(info.file_size))
 
     entry_set = set(entries)
     if not entry_set:
@@ -278,6 +293,23 @@ def validate_update_archive(
         missing = sorted(REQUIRED_CORE_FILES - entry_set)
         if missing:
             raise ValueError(f"更新包缺少核心程序文件：{', '.join(missing[:5])}")
+
+    # Enforce atomic completeness of the bundled H3 prompt skill (never accept partial skill bundles)
+    has_any_h3_skill = any(
+        f in H3_SKILL_BUNDLE_FILES or f.startswith("studio/skills/h3-prompt-writing/")
+        for f in entry_set
+    )
+    if has_any_h3_skill:
+        missing_skill = sorted(H3_SKILL_BUNDLE_FILES - entry_set)
+        if missing_skill:
+            raise ValueError(
+                f"更新包内的 H3 写词规范文件不完整，缺少：{', '.join(missing_skill)}"
+            )
+        empty_skill = sorted(f for f in H3_SKILL_BUNDLE_FILES if entry_sizes.get(f, 0) <= 0)
+        if empty_skill:
+            raise ValueError(
+                f"更新包内的 H3 写词规范文件为空：{', '.join(empty_skill)}"
+            )
 
     return {
         "sha256": actual_sha,
@@ -671,7 +703,12 @@ def collect_installed_whitelisted_files(root_dir: Path) -> list[tuple[Path, str]
     return items
 
 
-def create_backup(root_dir: Path, current_version: str) -> Path:
+def create_backup(
+    root_dir: Path,
+    current_version: str,
+    *,
+    protect: set[str] | None = None,
+) -> Path:
     paths = get_update_paths(root_dir)
     backups_dir = paths["backups_dir"]
     backups_dir.mkdir(parents=True, exist_ok=True)
@@ -691,20 +728,28 @@ def create_backup(root_dir: Path, current_version: str) -> Path:
             raise RuntimeError("备份当前版本失败：备份压缩包自检异常。")
 
     tmp.replace(dst)
-    prune_old_backups(root_dir, keep=MAX_BACKUPS)
+    prune_old_backups(root_dir, keep=MAX_BACKUPS, protect=protect)
     return dst
 
 
-def prune_old_backups(root_dir: Path, keep: int = MAX_BACKUPS) -> None:
+def prune_old_backups(
+    root_dir: Path,
+    keep: int = MAX_BACKUPS,
+    *,
+    protect: set[str] | None = None,
+) -> None:
     backups_dir = get_update_paths(root_dir)["backups_dir"]
     if not backups_dir.is_dir():
         return
+    protected_names = {str(x) for x in (protect or set()) if x}
     zips = sorted(
         [p for p in backups_dir.glob("backup_v*.zip") if p.is_file()],
         key=lambda p: p.stat().st_mtime,
         reverse=True,
     )
     for old in zips[max(1, keep):]:
+        if old.name in protected_names:
+            continue
         try:
             old.unlink()
         except OSError:
@@ -1056,6 +1101,12 @@ def apply_pending_update(
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if hasattr(stream, "reconfigure"):
+                stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     parser = argparse.ArgumentParser(description="Tela Studio updater CLI helper.")
     parser.add_argument("--apply", action="store_true", help="Apply staged pending update.")
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])

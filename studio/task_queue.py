@@ -25,9 +25,10 @@ KIND_TO_FOLDER: dict[str, str] = {
     "image": "images",
     "video": "videos",
     "swap": "swaps",
+    "upscale": "upscales",
 }
 
-VALID_RENDER_KINDS: tuple[str, ...] = ("image", "video", "swap")
+VALID_RENDER_KINDS: tuple[str, ...] = ("image", "video", "swap", "upscale")
 VALID_SEED_MODES: tuple[str, ...] = ("random", "increment", "same")
 
 _DRIVE_PREFIX_RE = re.compile(r"^[A-Za-z]:")
@@ -52,9 +53,16 @@ _SENSITIVE_PATH_KEYS: frozenset[str] = frozenset(
         "first_path",
         "last_path",
         "audio_path",
+        "audio_file",
         "multi_items",
         "ref_images",
+        "ref_items",
         "extra_refs",
+        "ref_mask",
+        "canvas_path",
+        "mask_path",
+        "input_path",
+        "output_path",
         "params",
     }
 )
@@ -109,34 +117,32 @@ def clean_out_rel(raw: str) -> str:
 def resolve_out_path(base_dir: Path, raw_name: str, auto_name: str, ext: str) -> Path:
     """Resolve a safe output path under ``base_dir`` with collision auto-incrementing.
 
-    - Uses :func:`clean_out_rel` on ``raw_name``; falls back to ``base_dir / auto_name`` if empty.
+    - Uses :func:`clean_out_rel` on ``raw_name``; falls back to ``auto_name`` if empty.
     - Strips matching ``ext`` (case-insensitive) from the filename stem; falls back if stem is empty.
     - Ensures the resolved target path stays strictly inside ``base_dir.resolve()``.
-    - Auto-increments ``{stem}_1{ext}``, ``{stem}_2{ext}``, ... if the target already exists.
+    - Auto-increments ``{stem}_1{ext}``, ``{stem}_2{ext}``, ... if the target already exists
+      (for both custom filenames and auto-generated fallback filenames).
     - Creates parent directories before returning the target :class:`Path`.
     """
     base_path = Path(base_dir)
     ext_norm = ext if not ext or ext.startswith(".") else f".{ext}"
 
+    def _split_stem(leaf_name: str) -> str:
+        if ext_norm and leaf_name.lower().endswith(ext_norm.lower()):
+            return leaf_name[: -len(ext_norm)].strip().rstrip(". ").strip()
+        return leaf_name.strip().rstrip(". ").strip()
+
     rel = clean_out_rel(raw_name)
+    parent_parts: list[str] = []
     if not rel:
-        fallback = base_path / auto_name
-        fallback.parent.mkdir(parents=True, exist_ok=True)
-        return fallback
-
-    parts = rel.split("/")
-    parent_parts = [f"_{p}" if p.upper() in _WIN_RESERVED_NAMES else p for p in parts[:-1]]
-    leaf = parts[-1]
-
-    if ext_norm and leaf.lower().endswith(ext_norm.lower()):
-        stem = leaf[: -len(ext_norm)]
+        stem = _split_stem(auto_name) or "output"
     else:
-        stem = leaf
-    stem = stem.strip().rstrip(". ").strip()
-    if not stem or stem in (".", ".."):
-        fallback = base_path / auto_name
-        fallback.parent.mkdir(parents=True, exist_ok=True)
-        return fallback
+        parts = rel.split("/")
+        parent_parts = [f"_{p}" if p.upper() in _WIN_RESERVED_NAMES else p for p in parts[:-1]]
+        stem = _split_stem(parts[-1])
+        if not stem or stem in (".", ".."):
+            parent_parts = []
+            stem = _split_stem(auto_name) or "output"
 
     if stem.upper() in _WIN_RESERVED_NAMES:
         stem = f"_{stem}"
@@ -197,15 +203,15 @@ def extract_video_last_frame(
     rel_or_name: str,
     ffmpeg_bin: str = "ffmpeg",
 ) -> dict[str, Any]:
-    """Extract the final frame of a generated video/swap clip as a PNG in ``upload_dir``.
+    """Extract the final frame of a generated video/swap/upscale clip as a PNG in ``upload_dir``.
 
     Runs a fast two-stage FFmpeg extraction:
     1. Tail seek (``-sseof -1.0``) + ``reverse`` + ``-frames:v 1``
     2. Full-clip ``reverse`` + ``-frames:v 1`` fallback for very short clips or seek errors.
     """
     kind_norm = (kind or "").strip().lower()
-    if kind_norm not in ("video", "swap"):
-        raise ValueError("仅支持从视频或换人成片提取尾帧")
+    if kind_norm not in ("video", "swap", "upscale"):
+        raise ValueError("仅支持从视频、换人或超分成片提取尾帧")
 
     raw = (rel_or_name or "").strip()
     if (
@@ -217,6 +223,8 @@ def extract_video_last_frame(
         or Path(raw).is_absolute()
     ):
         raise ValueError("无效的视频文件名")
+    if Path(raw).suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"):
+        raise ValueError("仅支持从视频成片提取尾帧，图片产物无尾帧")
 
     folder_dir = (Path(output_dir) / KIND_TO_FOLDER[kind_norm]).resolve()
     target = (folder_dir / raw).resolve()
@@ -387,7 +395,8 @@ class TaskHistoryStore:
         limit: int = 200,
     ) -> list[dict[str, Any]]:
         want_kind = (kind or "").strip().lower()
-        want_status = (status or "").strip().lower()
+        status_aliases = {"error": "failed", "cancelled": "canceled"}
+        want_status = status_aliases.get((status or "").strip().lower(), (status or "").strip().lower())
         want_search = (search or "").strip().lower()
         lim = max(0, int(limit))
         if lim == 0:
@@ -526,6 +535,8 @@ class BatchQueueController:
         self.paused: bool = False
         self.system_busy: bool = False
         self.system_title: str = ""
+        self.last_completed: dict[str, Any] | None = None
+        self._completion_seq: int = 0
 
         self._worker_running: bool = False
         self._worker_thread: threading.Thread | None = None
@@ -582,6 +593,12 @@ class BatchQueueController:
             "pending_count": pending_count,
             "total_queued": (1 if active_pub is not None else 0) + pending_count,
             "history_count": self.history_store.count(),
+            "completion_seq": self._completion_seq,
+            "last_completed": (
+                public_task(self.last_completed, include_params=False, sanitize_paths=sanitize_paths)
+                if self.last_completed is not None
+                else None
+            ),
         }
 
     def _maybe_start_worker_locked(self) -> None:
@@ -652,8 +669,13 @@ class BatchQueueController:
         item["orig_url"] = orig_url
         item["output_name"] = output_name
         item["output_rel"] = output_rel
+        # Persist the host output path so the WebUI history pane can hand the artifact
+        # straight into standalone upscaling (stripped again for LAN/MCP consumers
+        # via public_task(..., sanitize_paths=True) -> _SENSITIVE_PATH_KEYS).
+        item["output_path"] = str(res_dict.get("path") or "")
 
     def _pump_loop(self) -> None:
+        prior_in_pump = False
         while True:
             with self._lock:
                 if self.paused or self.system_busy or not self.pending:
@@ -661,6 +683,7 @@ class BatchQueueController:
                     self._idle_event.set()
                     break
                 item = self.pending.pop(0)
+                item["_pump_continuing"] = prior_in_pump
                 item["status"] = "running"
                 item["started_at"] = datetime.datetime.now().isoformat(timespec="seconds")
                 item["progress_text"] = "正在启动..."
@@ -682,8 +705,11 @@ class BatchQueueController:
             with self._lock:
                 self._apply_outcome_locked(item, outcome, elapsed)
                 self.history_store.prepend(public_task(item, include_params=True, sanitize_paths=False))
+                self._completion_seq += 1
+                self.last_completed = public_task(item, include_params=False, sanitize_paths=False)
                 self.active = None
                 snap_done = self._snapshot_locked()
+            prior_in_pump = True
             self._notify(snap_done)
 
     def acquire_system_task(self, title: str) -> None:
@@ -787,6 +813,68 @@ class BatchQueueController:
             snap = self._snapshot_locked()
         self._notify(snap)
         return pub
+
+    def enqueue_render_batch(
+        self,
+        items: list[dict[str, Any]],
+        *,
+        source: str = "webui",
+    ) -> list[dict[str, Any]]:
+        """Atomically validates queue capacity for an entire batch before enqueuing any item."""
+        if not items:
+            return []
+        source_norm = (source or "webui").strip().lower() or "webui"
+        pubs: list[dict[str, Any]] = []
+        with self._lock:
+            if self.system_busy:
+                raise RuntimeError("当前正在执行系统维护任务，请完成后再提交渲染任务")
+            if source_norm == "mcp":
+                remote_pending = sum(1 for it in self.pending if it.get("source") == "mcp")
+                if remote_pending + len(items) > self.max_remote_pending:
+                    raise RuntimeError("远程队列容量不足（单批超出上限），请等待现有任务完成")
+            now_iso = datetime.datetime.now().isoformat(timespec="seconds")
+            for spec in items:
+                kind_norm = str(spec.get("kind") or "").strip().lower()
+                if kind_norm not in VALID_RENDER_KINDS:
+                    raise ValueError(f"不支持的渲染任务类型：{kind_norm}")
+                seed_mode_norm = str(spec.get("seed_mode") or "random").strip().lower()
+                if seed_mode_norm not in VALID_SEED_MODES:
+                    seed_mode_norm = "random"
+                entry: dict[str, Any] = {
+                    "id": self._next_task_id_locked(),
+                    "kind": kind_norm,
+                    "title": str(spec.get("title") or ""),
+                    "status": "queued",
+                    "source": source_norm,
+                    "prompt": str(spec.get("prompt") or ""),
+                    "out_name": str(spec.get("out_name") or ""),
+                    "seed": int(spec.get("seed") if spec.get("seed") is not None else -1),
+                    "seed_mode": seed_mode_norm,
+                    "batch_group": str(spec.get("batch_group") or ""),
+                    "batch_index": int(spec.get("batch_index") or 1),
+                    "batch_total": int(spec.get("batch_total") or 1),
+                    "params": copy.deepcopy(spec["params"]) if isinstance(spec.get("params"), dict) else {},
+                    "created_at": now_iso,
+                    "started_at": "",
+                    "finished_at": "",
+                    "elapsed_sec": 0.0,
+                    "elapsed_text": "",
+                    "progress_text": "排队等待中...",
+                    "result": None,
+                    "result_url": "",
+                    "orig_url": "",
+                    "output_name": "",
+                    "output_rel": "",
+                    "error": "",
+                    "_fn": spec["target_fn"],
+                    "_args": tuple(spec.get("target_args") or ()),
+                }
+                self.pending.append(entry)
+                pubs.append(public_task(entry, include_params=True, sanitize_paths=False))
+            self._maybe_start_worker_locked()
+            snap = self._snapshot_locked()
+        self._notify(snap)
+        return pubs
 
     def reorder_pending(self, task_id: str, direction: str) -> bool:
         dir_norm = (direction or "").strip().lower()
