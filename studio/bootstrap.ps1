@@ -1,4 +1,4 @@
-﻿# SkyHowl Tela Studio v0.2.6 全环境自适应启动引导引擎 (UTF-8 with BOM)
+﻿# SkyHowl Tela Studio v0.2.7 全环境自适应启动引导引擎 (UTF-8 with BOM)
 $ErrorActionPreference = "Continue"
 $ProgressPreference = "SilentlyContinue"
 [Console]::InputEncoding = [System.Text.Encoding]::UTF8
@@ -210,10 +210,10 @@ if ($LASTEXITCODE -ne 0) {
     }
 
     Write-Host (Get-StudioMessage "bootstrap.dependencies") -ForegroundColor Cyan
-    & $PyExe -m pip install -U fastapi uvicorn python-multipart requests -i https://pypi.tuna.tsinghua.edu.cn/simple --no-warn-script-location
+    & $PyExe -m pip install -U fastapi uvicorn python-multipart requests Pillow -i https://pypi.tuna.tsinghua.edu.cn/simple --no-warn-script-location
     if ($LASTEXITCODE -ne 0) {
         Write-Host (Get-StudioMessage "bootstrap.pypi") -ForegroundColor Yellow
-        & $PyExe -m pip install -U fastapi uvicorn python-multipart requests --no-warn-script-location
+        & $PyExe -m pip install -U fastapi uvicorn python-multipart requests Pillow --no-warn-script-location
         if ($LASTEXITCODE -ne 0) {
             Write-Host (Get-StudioMessage "bootstrap.dependencies_failed") -ForegroundColor Red
             exit 1

@@ -1,4 +1,4 @@
-# SkyHowl Tela Studio v0.2.6
+# SkyHowl Tela Studio v0.2.7
 
 [中文](./README.md)
 
@@ -6,12 +6,12 @@ SkyHowl Tela Studio is a Windows workspace for running MiniMax H3 locally. Gener
 
 SkyHowl provides the interface for configuring inputs, managing models, and monitoring jobs. It calls the [Tela engine](https://github.com/sfumato-ai/tela) to run inference on your NVIDIA GPU. The GitHub ZIP contains Studio. Set up the Tela engine, CUDA runtime, FFmpeg, and model weights separately.
 
-## What's new in v0.2.6
+## What's new in v0.2.7
 
 - **Long videos and storyboards**. Set a custom duration, regenerate individual shots, use the previous shot’s last frame as the next shot’s first frame, split by actual frame counts, and join selected clips.
 - **Upscaling**. Use the standalone workspace or upscale after generation with SeedVR2 or RelayVSR. Availability depends on your engine and installed models.
 - **Creative controls**. Adds 21:9 and keeps 2.39:1. Includes MiniMax H3 prompt guidance, multiple LoRAs, scheduler presets, and fuller recipe restoration.
-- **Interface and compatibility**. Reorganizes the four workspace tabs and header status, consolidates software updates in Settings, and fixes Chinese path handling and log scrolling. Recommended engine is Tela v0.5.19.
+- **Interface and compatibility**. Reorganizes the four workspace tabs and header status, consolidates software updates in Settings, and fixes Chinese path handling and log scrolling. Recommended engine is Tela v0.5.20.
 
 ## Interface preview
 
@@ -32,7 +32,7 @@ SkyHowl provides the interface for configuring inputs, managing models, and moni
 2. Extract the official Tela Windows archive using the fresh-install instructions below. Use an FFmpeg build with `libx264`.
 3. Launch **启动 SkyHowl Tela.cmd**. Keep the background console open while using the app.
 4. Open **Model Manager** to select existing ComfyUI models or download the required H3 weights.
-5. **Upgrading from v0.2.5 or earlier to v0.2.6**. Close STS, extract the new release ZIP, and run its `Update SkyHowl.cmd`. Select the existing installation directory or its `app` subfolder for an organized installation. This installs the H3 prompt resources missing from the older updater’s file list. Keep using Tela v0.5.19 if it is already installed.
+5. **Upgrading from v0.2.5 or earlier to v0.2.7**. Close STS, extract the new release ZIP, and run its `Update SkyHowl.cmd`. Select the existing installation directory or its `app` subfolder for an organized installation. Install the appropriate weights to use SelfLift and RelayVSR 4×. Keep using Tela v0.5.20 if it is already installed.
 
 ### Directory layout
 
