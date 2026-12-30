@@ -1,4 +1,4 @@
-# SkyHowl Tela Studio v0.2.7
+# SkyHowl Tela Studio v0.2.10
 
 [中文](./README.md)
 
@@ -6,12 +6,25 @@ SkyHowl Tela Studio is a Windows workspace for running MiniMax H3 locally. Gener
 
 SkyHowl provides the interface for configuring inputs, managing models, and monitoring jobs. It calls the [Tela engine](https://github.com/sfumato-ai/tela) to run inference on your NVIDIA GPU. The GitHub ZIP contains Studio. Set up the Tela engine, CUDA runtime, FFmpeg, and model weights separately.
 
-## What's new in v0.2.7
+## What's new in v0.2.10
 
-- **Long videos and storyboards**. Set a custom duration, regenerate individual shots, use the previous shot’s last frame as the next shot’s first frame, split by actual frame counts, and join selected clips.
-- **Upscaling**. Use the standalone workspace or upscale after generation with SeedVR2 or RelayVSR. Availability depends on your engine and installed models.
-- **Creative controls**. Adds 21:9 and keeps 2.39:1. Includes MiniMax H3 prompt guidance, multiple LoRAs, scheduler presets, and fuller recipe restoration.
-- **Interface and compatibility**. Reorganizes the four workspace tabs and header status, consolidates software updates in Settings, and fixes Chinese path handling and log scrolling. Recommended engine is Tela v0.5.20.
+Recommended engine [Tela v0.5.26](https://github.com/sfumato-ai/tela/releases/tag/v0.5.26).
+
+- Per-image render remains the default. Open the engine panel on the image tab, apply Smart or Always, then preload. Preloading does not generate an image. Settings last for the server session.
+- Use standard H3 Image text-to-image with CFG 1 and Euler. The next preload or generation reloads changed checkpoints, LoRAs or weights. References, inpainting, video and unsupported settings use render. Check engine_route in image metadata.
+- Smart mode releases the engine after 15 idle minutes by default (1–120). The panel samples whole-device VRAM every 1.5 seconds. Release manually on shared machines. Closing the browser leaves the server running.
+- Expand image, video or swap prompts to edit next to reference assets. Click an asset or type @ to insert a reference. Apply with Ctrl/Cmd + Enter or restore a cancelled draft in the same tab with unchanged inputs.
+- Stop the server after jobs finish and back up your installation. For v0.2.5 and earlier use Update SkyHowl.cmd from the new archive to include H3 prompt files. Do not install over v0.3.x.
+
+## Features carried over
+
+- The desktop workspace puts the media library on the left, the viewer in the center and Beginner or Pro controls on the right. Import media, then click it to use it in the current task. Imports stay listed for this page session. Open Manage results for favorites, logs, output folder and settings reuse.
+- Video and upscaled video previews support timeline seeking, stepping and frame capture to local uploads. Browser-decodable clips up to 90 seconds and 24 MiB can show audio waveforms. Change languages in Settings.
+- Open Infinite Canvas (beta), write a prompt and run the image node. Once the image appears, describe the motion and run the video node. Drag headers to move nodes and scroll to zoom. Browser autosave and JSON exports reference local media. Back up the files separately.
+- Pro adds Spectral, LiteCa and first/last anchors for multiple references. Mark swap references BG for environment guidance. TaoMate needs separate upsampler and adapter weights.
+- Choose NVENC or let the engine manage VRAM. Long Windows prompts can switch to sidecar metadata. Collapse previews, search LoRAs and inspect favorites.
+- Optional STS canvas patches use the official release asset sts-canvas-v1.js with GitHub SHA-256 verification, backup and rollback. The bundled workspace runs without patches.
+- Linux beta requires Python 3.11+, venv, FFmpeg and Linux Tela. From the app directory run `TELA_EXE=/path/to/tela python3 update_studio.py --linux` and open http://127.0.0.1:18774. First launch installs dependencies and creates start-sts.sh. Update Linux engines manually.
 
 ## Interface preview
 
@@ -32,7 +45,7 @@ SkyHowl provides the interface for configuring inputs, managing models, and moni
 2. Extract the official Tela Windows archive using the fresh-install instructions below. Use an FFmpeg build with `libx264`.
 3. Launch **启动 SkyHowl Tela.cmd**. Keep the background console open while using the app.
 4. Open **Model Manager** to select existing ComfyUI models or download the required H3 weights.
-5. **Upgrading from v0.2.5 or earlier to v0.2.7**. Close STS, extract the new release ZIP, and run its `Update SkyHowl.cmd`. Select the existing installation directory or its `app` subfolder for an organized installation. Install the appropriate weights to use SelfLift and RelayVSR 4×. Keep using Tela v0.5.20 if it is already installed.
+5. **Upgrading from v0.2.5 or earlier to v0.2.10**. Close STS, extract the new release ZIP, and run its `Update SkyHowl.cmd`. Select the existing installation directory or its `app` subfolder for an organized installation. Install the appropriate weights to use SelfLift and RelayVSR 4×. Keep using Tela v0.5.26 if it is already installed.
 
 ### Directory layout
 

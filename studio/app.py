@@ -14,6 +14,10 @@ import io
 import json
 import math
 import mimetypes
+from pydantic import Field
+from concurrent.futures import ThreadPoolExecutor
+mimetypes.add_type("application/javascript", ".js")
+mimetypes.add_type("application/javascript", ".mjs")
 import os
 import ntpath
 from pathlib import Path
@@ -110,10 +114,10 @@ from studio.mcp_server import (
     resolve_opaque_media_id,
 )
 
-STUDIO_VERSION = "0.2.7"
+STUDIO_VERSION = "0.2.10"
 APP_NAME = "SkyHowl Tela Studio"
 RECOMMENDED_TELA_VERSION = "0.5.1"
-BEST_TELA_VERSION = "0.5.20"
+BEST_TELA_VERSION = "0.5.26"
 os.environ.setdefault("CUDA_DEVICE_ORDER", "PCI_BUS_ID")
 
 
@@ -210,6 +214,7 @@ _SEG_TMP_RE = re.compile(r"_seg\d+\.mp4$", re.I)
 # Official 32-multiple video resolution ladder (0.38 ~ 2.0 MP, including Viggle Remake 480p & 0.57 MP)
 VIDEO_SIZE_MAP: dict[str, dict[str, str]] = {
     "0.38": { "21:9": "928x416", "2.39:1": "960x416", "16:9": "832x480", "9:16": "480x832", "4:3": "704x544", "3:4": "544x704", "1:1": "608x608"},
+    "0.1": {"9:16": "224x416", "3:4": "288x352", "4:3": "352x288", "16:9": "416x224", "2.39:1": "544x224", "21:9": "448x192", "1:1": "320x320"},
     "0.4": {"2.39:1": "992x416", "21:9": "960x416", "9:21": "384x896", "16:9": "832x480", "9:16": "480x832", "4:3": "736x544", "3:4": "544x736", "1:1": "640x640"},
     "0.5": {"2.39:1": "1088x448", "21:9": "1056x448", "9:21": "480x1120", "16:9": "928x544", "9:16": "544x928", "4:3": "832x608", "3:4": "608x832", "1:1": "704x704"},
     "0.57": { "21:9": "1120x480", "2.39:1": "1152x480", "16:9": "1024x576", "9:16": "576x1024", "4:3": "864x640", "3:4": "640x864", "1:1": "768x768"},
@@ -221,6 +226,34 @@ VIDEO_SIZE_MAP: dict[str, dict[str, str]] = {
 
 # Corrected standard still-image resolution grid (true 9:16, 3:4, 4:3, 16:9, 21:9, 1:1 up to 16MP)
 IMAGE_SIZE_MAP: dict[tuple[str, str], str] = {
+    ("1:1", "12mp"): "3456x3456",
+    ("21:9", "12mp"): "5280x2272",
+    ("2.39:1", "12mp"): "5344x2240",
+    ("16:9", "12mp"): "4608x2592",
+    ("4:3", "12mp"): "4000x3008",
+    ("3:4", "12mp"): "3008x4000",
+    ("9:16", "12mp"): "2592x4608",
+    ("1:1", "6mp"): "2464x2464",
+    ("21:9", "6mp"): "3744x1600",
+    ("2.39:1", "6mp"): "3776x1600",
+    ("16:9", "6mp"): "3264x1824",
+    ("4:3", "6mp"): "2816x2112",
+    ("3:4", "6mp"): "2112x2816",
+    ("9:16", "6mp"): "1824x3264",
+    ("1:1", "2mp"): "1408x1408",
+    ("21:9", "2mp"): "2176x928",
+    ("2.39:1", "2mp"): "2208x928",
+    ("16:9", "2mp"): "1888x1056",
+    ("4:3", "2mp"): "1632x1216",
+    ("3:4", "2mp"): "1216x1632",
+    ("9:16", "2mp"): "1056x1888",
+    ("1:1", "1mp"): "992x992",
+    ("21:9", "1mp"): "1504x640",
+    ("2.39:1", "1mp"): "1536x640",
+    ("16:9", "1mp"): "1344x736",
+    ("4:3", "1mp"): "1152x864",
+    ("3:4", "1mp"): "864x1152",
+    ("9:16", "1mp"): "736x1344",
     ("9:16", "4mp"): "1536x2720",
     ("9:16", "8mp"): "2144x3808",
     ("9:16", "16mp"): "3072x5440",
@@ -509,6 +542,7 @@ def load_config() -> dict[str, Any]:
         "ram_budget_mode": "auto",  # auto | custom
         "ram_budget_custom_gb": 0.0,
         "spill_dir": "",
+        "preview_decoder": "auto",
         "text_quant": "auto",  # auto | int8 | int4 | w4a8 | nvfp4 | nvfp4a8
         "text_int4": False,  # Legacy compat synced with text_quant == "int4"
         "gpu_limit": 0,  # 0=off, or 10..100 for --gpu-limit <N>%
@@ -560,7 +594,7 @@ def load_config() -> dict[str, Any]:
 
 def _normalize_text_quant(raw: str) -> str:
     val = (raw or "auto").strip().lower()
-    return val if val in ("auto", "int8", "int4", "w4a8", "nvfp4", "nvfp4a8") else "auto"
+    return val if val in ("auto", "int8", "int4", "w4a8", "w4a16", "nvfp4", "nvfp4a8") else "auto"
 
 
 def _normalize_gpu_limit(raw: Any) -> int:
@@ -1391,6 +1425,14 @@ def get_host_memory_info() -> dict[str, float]:
         "commit_avail_gb": 0.0,
         "pagefile_gb": 0.0,
     }
+    if sys.platform.startswith("linux"):
+        try:
+            mem = {line.split(":")[0]: int(line.split()[1])/1048576 for line in Path("/proc/meminfo").read_text().splitlines()}
+            info.update(ram_total_gb=mem["MemTotal"], ram_avail_gb=mem["MemAvailable"], pagefile_gb=mem["SwapTotal"],
+                        commit_total_gb=mem["MemTotal"]+mem["SwapTotal"], commit_avail_gb=mem["MemAvailable"]+mem["SwapFree"])
+        except (OSError, KeyError, ValueError, IndexError):
+            pass
+        return info
     if os.name == "nt":
         try:
             import ctypes
@@ -1843,6 +1885,8 @@ def run_tela_doctor(models_dir: str = "", device: int | None = None) -> dict[str
             if "l2_hints" in build:
                 info["l2_hints"] = bool(build.get("l2_hints"))
         gpu = data.get("gpu") or {}
+        if isinstance(gpu.get("kernel_image_ok"), bool):
+            info["kernel_image_ok"] = gpu["kernel_image_ok"]
         host = data.get("host") or {}
         media = data.get("media") or {}
         models_block = data.get("models") or {}
@@ -2165,6 +2209,7 @@ class TaskManager:
         self.download_items: list[dict[str, str]] = []
         self.last_error: str = ""
         self.elapsed_sec: float = 0.0
+        self.children = set()
         self.proc: subprocess.Popen[str] | None = None
         self.cancel_flag = False
         self.history: deque[str] = deque(maxlen=2000)
@@ -2411,6 +2456,8 @@ class TaskManager:
     ) -> int:
         if self.cancel_flag:
             raise RuntimeError("任务已取消")
+        if "render" in cmd[:2] and not resident.release():
+            raise RuntimeError("常驻服务繁忙")
         work_cwd = cwd or BIN_DIR
         cmd_display = " ".join(f'"{c}"' if (" " in c and not c.startswith('"')) else c for c in cmd)
         self.log(f"[CMD] {cmd_display}")
@@ -2470,6 +2517,7 @@ class TaskManager:
                         proc.terminate()
                     raise RuntimeError("任务已取消")
                 self.proc = proc
+                self.children.add(proc)
 
             buf = ""
             last_cr_emit = 0.0
@@ -2523,12 +2571,11 @@ class TaskManager:
 
             rc = proc.wait()
             self.log(f"[EXIT] 子进程退出码: {rc}")
-            with self.lock:
-                self.proc = None
             return rc
         finally:
             with self.lock:
-                self.proc = None
+                self.children.discard(locals().get("proc"))
+                self.proc = next(iter(self.children), None)
             for sf in staged_files:
                 try:
                     sf.unlink(missing_ok=True)
@@ -2560,11 +2607,15 @@ class TaskManager:
         return ""
 
     def cancel(self) -> None:
+        self.cancel_flag = True
+        if resident.busy:
+            resident.stop()
         with self.lock:
             self.cancel_flag = True
-            if self.proc and self.proc.poll() is None:
+            for child in tuple(self.children):
                 try:
-                    self.proc.terminate()
+                    if child.poll() is None:
+                        child.terminate()
                 except Exception:
                     pass
 
@@ -2594,6 +2645,253 @@ QUEUE_CTRL = BatchQueueController(
 MCP_SERVER = McpServerManager()
 app = FastAPI(title=APP_NAME, version=STUDIO_VERSION, docs_url=None, redoc_url=None, openapi_url=None)
 app.mount("/outputs", StaticFiles(directory=str(OUTPUT_DIR)), name="outputs")
+# Resident engine. Kept in app.py for legacy updater allowlists.
+import atexit
+import urllib.request
+from io import BytesIO
+from typing import Literal
+
+class ResidentOptions(BaseModel):
+    mode: Literal['render','smart','always']
+    minutes: int = Field(default=15, ge=1, le=120)
+
+def split_resident(cmd, prompt):
+    """Return None for anything that cannot be represented losslessly."""
+    if len(cmd)%2 or cmd[1:2]!=['render'] or not prompt.strip() or prompt.startswith('@'):
+        return None
+    pairs=list(zip(cmd[2::2],cmd[3::2]))
+    flags=dict(pairs)
+    name=Path(flags.get('--checkpoint','')).name.lower().replace('_','-')
+    if not name.startswith(('minimax-h3-image-', 'minimax-h3-ref2va-')):
+        return None
+    start=[]
+    fixed={'--frames':'1','--audio':'none','--preview':'on','--cuda-graph':'auto','--qkv-chunk':'auto'}
+    for k,v in pairs:
+        if k=='--preview' and v in ('linear','off'): continue
+        if k=='--sampler' and v=='euler':
+            start.extend([k,v])
+            continue
+        if k=='--lora':
+            if not re.fullmatch(r'.+\.safetensors:\d+(?:\.\d+)?(?::(?:branch|fold|ref))?',v,re.I):
+                return None
+            start.extend([k,v])
+            continue
+        if k in fixed:
+            if v!=fixed[k]: return None
+        elif k in ('--models','--device','--checkpoint','--text-encoder','--image-vae','--quant',
+                    '--video-vae','--video-vae-decode','--audio-vae','--vram-budget'):
+            start.extend([k,v])
+        elif k not in ('--prompt','-o','--size','--steps','--seed','--cfg'):
+            return None
+    if float(flags.get('--cfg',1))!=1 or int(flags['--seed'])<0:
+        return None
+    body=dict(prompt=prompt,size=flags['--size'],seed=int(flags['--seed']),cfg=1,response_format='b64_json')
+    if '--steps' in flags: body['steps']=int(flags['--steps'])
+    return start,body
+
+class ResidentEngine:
+    def __init__(self):
+        self.lock=threading.RLock()
+        self.mode='render'
+        self.minutes=15
+        self.proc=self.key=self.timer=None
+        self.scratch=None
+        self.busy=False
+        self.last=0
+        self.note='未加载'
+        self.http=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def alive(self):
+        return self.proc is not None and self.proc.poll() is None
+
+    def status(self):
+        with self.lock:
+            if self.proc is not None and not self.alive():
+                self.note='引擎已退出'
+            args=self.key[1] if self.key and self.alive() else ()
+            model=Path(args[args.index('--checkpoint')+1]).name if '--checkpoint' in args else ''
+            loras=[Path(args[i+1].replace(chr(92),'/')).name for i,a in enumerate(args) if a=='--lora']
+            return dict(checkpoint=model,loras=loras,mode=self.mode,minutes=self.minutes,busy=self.busy,
+                        pid=self.proc.pid if self.alive() else None,note=self.note)
+
+    def stop(self):
+        with self.lock:
+            if self.timer: self.timer.cancel()
+            if self.alive():
+                self.proc.terminate()
+                self.proc.wait(timeout=12)
+            # Tela may leave an empty directory after process termination.
+            # Never recurse, follow links or touch another instance's temp files.
+            if self.scratch is not None:
+                try:
+                    if self.proc is not None:
+                        for item in self.scratch.glob(f'tela_serve_{self.proc.pid}_*'):
+                            if not item.is_symlink():
+                                try: item.rmdir()
+                                except OSError: pass
+                    self.scratch.rmdir()
+                except OSError:
+                    pass
+                self.scratch=None
+            self.proc=self.key=self.timer=None
+            self.note='未加载'
+
+    def release(self):
+        with self.lock:
+            if self.busy: return False
+            self.stop()
+            return True
+
+    def expire(self):
+        with self.lock:
+            if self.mode=='smart' and not self.busy and time.monotonic()-self.last>=60*self.minutes:
+                self.stop()
+
+    def arm(self):
+        if self.timer: self.timer.cancel()
+        if self.alive() and self.mode=='smart':
+            self.last=time.monotonic()
+            self.timer=threading.Timer(60*self.minutes,self.expire)
+            self.timer.daemon=True
+            self.timer.start()
+
+    def request(self,path,data=None):
+        req=urllib.request.Request(self.url+path,None if data is None else json.dumps(data).encode(),
+             {'Content-Type':'application/json','Authorization':'Bearer '+self.token})
+        try:
+            with self.http.open(req,timeout=600 if data else 2) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as exc:
+            if data is None: raise
+            reason=exc.read(512).decode('utf8','replace')
+            raise RuntimeError(f'Tela HTTP {exc.code} · {reason}') from exc
+
+    def prepare(self,exe,args,env,tasks):
+        key=(exe,tuple(args),sorted(env.items()))
+        with self.lock:
+            if self.alive() and self.key==key:
+                tasks.log('复用常驻模型及 LoRA')
+                return
+            if self.alive(): tasks.log('模型或加载参数改变，正在重新加载')
+            self.stop()
+            if tasks.cancel_flag: raise RuntimeError('任务已取消')
+            with socket.socket() as sock:
+                sock.bind(('127.0.0.1',0))
+                addr='127.0.0.1:'+str(sock.getsockname()[1])
+            self.url='http://'+addr
+            self.token=secrets.token_hex(24)
+            child=dict(os.environ,**env)
+            child.update(TELA_API_KEY=self.token,TELA_OFFLINE='1',TELA_PREVIEW_PROTO='')
+            self.note='加载模型中'
+            self.scratch=Path(tempfile.mkdtemp(prefix='sts-serve-'))
+            child.update(TMP=str(self.scratch),TEMP=str(self.scratch),TMPDIR=str(self.scratch))
+            log_path=Path(__file__).resolve().parents[1]/'resident.log'
+            try:
+                if log_path.stat().st_size >= 8*1024*1024:
+                    log_path.replace(log_path.with_suffix('.log.1'))
+            except OSError:
+                pass
+            with log_path.open('ab') as log:
+                self.proc=subprocess.Popen([exe,'serve','--listen',addr,*args],cwd=Path(exe).parent,
+                    env=child,stdout=log,stderr=subprocess.STDOUT,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+            self.key=key
+        deadline=time.monotonic()+150
+        while time.monotonic()<deadline and self.alive() and not tasks.cancel_flag:
+            try:
+                if self.request('/health').get('ready') and self.alive(): return
+            except OSError: pass
+            time.sleep(.2)
+        raise RuntimeError('服务未就绪，请检查 resident.log')
+
+    def preload(self,cmd,env,tasks):
+        pair=split_resident(cmd,'preload')
+        if pair is None:
+            raise RuntimeError('当前参数无法常驻，请使用普通 H3 Image 或 Ref2VA 文生图，CFG 1')
+        with self.lock:
+            if self.busy or self.mode=='render':
+                raise RuntimeError('请先启用常驻模式并等待空闲')
+            self.busy=True
+        try:
+            self.prepare(cmd[0],pair[0],env,tasks)
+            if tasks.cancel_flag or not self.alive():
+                raise RuntimeError('预加载已取消')
+            self.note='模型已就绪'
+            tasks.log(f'预加载就绪 · PID {self.proc.pid}')
+        except Exception:
+            self.stop()
+            raise
+        finally:
+            with self.lock:
+                self.busy=False
+                self.arm()
+        return self.status()
+
+    def image(self,cmd,prompt,out,env,tasks):
+        with self.lock:
+            if self.mode=='render': return False
+            pair=split_resident(cmd,prompt)
+            if pair is None:
+                self.stop()
+                self.note='参数不兼容，使用 render'
+                tasks.log(self.note)
+                return False
+            if self.busy: raise RuntimeError('常驻服务繁忙')
+            self.busy=True
+        try:
+            args,body=pair
+            try:
+                self.prepare(cmd[0],args,env,tasks)
+            except Exception as e:
+                self.stop()
+                if tasks.cancel_flag: raise RuntimeError('任务已取消') from e
+                self.note='启动失败，使用 render'
+                tasks.log(f'{self.note} · {e}')
+                return False
+            if tasks.cancel_flag: raise RuntimeError('任务已取消')
+            self.note='正在生图'
+            tasks.log(f'Tela serve PID {self.proc.pid} · {body["size"]}')
+            data=self.request('/v1/images/generations',body)
+            raw=base64.b64decode(data['data'][0]['b64_json'],validate=True)
+            from PIL import Image
+            with Image.open(BytesIO(raw)) as im:
+                if im.format!='PNG' or body['size']!=f'{im.width}x{im.height}':
+                    raise ValueError('常驻引擎返回格式或尺寸不符')
+                im.load()
+            with self.lock:
+                if tasks.cancel_flag or not self.alive(): raise RuntimeError('任务已取消或服务已退出')
+                with Path(out).open('xb') as f: f.write(raw)
+                self.note='模型已就绪'
+            return True
+        except Exception:
+            self.stop()
+            raise
+        finally:
+            with self.lock:
+                self.busy=False
+                self.arm()
+
+def install_resident(app,busy):
+    engine=ResidentEngine()
+    atexit.register(engine.stop)
+    app.get('/api/resident')(engine.status)
+
+    @app.post('/api/resident')
+    def configure(req:ResidentOptions):
+        if busy(): raise HTTPException(409,'请等待队列空闲')
+        with engine.lock:
+            if engine.busy: raise HTTPException(409,'正在生图')
+            if req.mode=='render': engine.stop()
+            engine.mode,engine.minutes=req.mode,req.minutes
+            engine.arm()
+            return engine.status()
+
+    @app.post('/api/resident/release')
+    def release():
+        if busy() or not engine.release(): raise HTTPException(409,'请等待队列空闲')
+        return engine.status()
+    return engine
+
+resident = install_resident(app, lambda: TASKS.running or QUEUE_CTRL.is_any_busy() or QUEUE_CTRL.snapshot()["pending_count"] or update_in_progress())
 app.mount("/static", StaticFiles(directory=str(STUDIO_DIR / "static")), name="static")
 
 
@@ -3636,6 +3934,7 @@ _TEXT_QUANT_COMPAT_PRECISIONS: dict[str, tuple[str, ...]] = {
     "nvfp4a8": ("nvfp4", "nvfp4_awq"),
     "int4": ("w4a8",),
     "w4a8": ("w4a8",),
+    "w4a16": ("int8",),
     "int8": ("int8",),
     "bf16": ("bf16",),
 }
@@ -3895,7 +4194,9 @@ def select_quant_and_lora_flags(
         flags += ["--quant", "vae-video-enc=int8"]
 
     vdq = (vae_dec_quant or "auto").strip().lower()
-    if vdq == "int8:bf16":
+    if vdq == "fp16":
+        flags += ["--quant", "vae-video-dec=fp16"]
+    elif vdq == "int8:bf16":
         flags += ["--quant", "vae-video-dec=int8:bf16"]
     elif vdq == "int4" and 0 < gpu_cc < 90:
         flags += ["--quant", "vae-video-dec=int4"]
@@ -4357,7 +4658,7 @@ def evaluate_vram_and_window(
     te_low = (text_encoder or "").strip().lower()
     is_text_4bit = bool(
         text_int4
-        or tq_low in ("int4", "w4a8", "nvfp4", "nvfp4a8")
+        or tq_low in ("int4", "w4a8", "w4a16", "nvfp4", "nvfp4a8")
         or ("int4" in te_low or "nvfp4" in te_low or "awq" in te_low)
     )
     need_commit_gb = (16 if is_text_4bit else 28) + (22 if is_int8_like else 13)
@@ -6861,6 +7162,99 @@ def _validate_and_format_ref_list(
     return out_specs
 
 
+def _final_render_options(cmd, req, cfg, doc, conflicts):
+    def value(flag, default=""):
+        return cmd[cmd.index(flag)+1] if flag in cmd else default
+
+    def reject(key, reason):
+        _add_conflict(conflicts, cid=key, layer="L3", severity="error", hard=True, message=reason)
+
+    ver = str(doc.get("tela_version") or "")
+    current = tela_version_at_least(ver, (0,5,24))
+    codec = cfg.get("video_codec", "libx264")
+    if cfg.get("vram_budget_mode") == "unlimited":
+        while "--vram-budget" in cmd:
+            i = cmd.index("--vram-budget")
+            del cmd[i:i+2]
+    if not isinstance(req, ImageGenReq) and current and codec in ("auto", "h264_nvenc", "libx264"):
+        preset = cfg.get("video_preset", "")
+        if codec != "libx264" or preset:
+            cmd.extend(["--video-codec", codec])
+        if (codec=="h264_nvenc" and re.fullmatch("p[1-7]",preset)) or (codec=="libx264" and preset in ("ultrafast","fast","medium","slow")):
+            cmd.extend(["--video-preset",preset])
+    spectral = getattr(req, "spectral", "off")
+    tao = getattr(req, "refvsr_steps", 0)
+    sampler = value("--sampler","euler")
+    if spectral != "off":
+        incompatible = [k for k in ("--window-frames","--remake","--dub","--extend","--guidance","--slg","--canvas","--mask","--facefix","--controlnet","--control","--latent-upscaler","--stop-after-step","--resume-step") if k in cmd]
+        if (not current or spectral not in ("speed","on") or incompatible or tao or
+                sampler not in ("lcm","euler","piflow","res_multistep","dpmpp_2m") or
+                value("--diff-diffusion")=="on" or float(value("--denoise","1"))<1 or float(value("--keyframe-until","0"))>0):
+            reject("spectral_conflict", "请关闭 Spectral 或检查引擎、采样器和互斥选项 " + " ".join(incompatible))
+        else:
+            cmd.extend(["--spectral",spectral])
+    if getattr(req,"step_cache","off")=="liteca":
+        if not current or sampler not in ("euler","dpmpp_2m","res_multistep","piflow") or "--remake" in cmd:
+            reject("liteca_sampler","LiteCa 需要 Tela 0.5.24+ 和确定性 ODE 采样器")
+        elif "--step-cache" not in cmd:
+            cmd.extend(["--step-cache","liteca"])
+        if int(value("--steps","0"))<10:
+            _add_conflict(conflicts,cid="liteca_short",layer="L2",severity="warn",hard=False,message="LiteCa 推荐用于 10 步以上，低步数请先对比画质。")
+    if tao:
+        models = Path(cfg.get("models_dir") or ".")
+        up = models/"latent_upscale_models"/"upsampler.safetensors"
+        adapter = models/"loras"/"adapter.safetensors"
+        if not current or tao not in (1,2) or any(k in cmd for k in ("--latent-upscaler","--upscaler","--dub","--extend","--remake","--mask","--shots")):
+            reject("refvsr_conflict","TaoMate 请使用普通生成，关闭其他超分和二采。")
+        elif not (up.is_file() and adapter.is_file()):
+            reject("refvsr_models","请在模型管家安装 TaoMate 的 upsampler 与 adapter")
+        else:
+            if getattr(req,"refvsr_source",""):
+                src=_ensure_upload_path(req.refvsr_source)
+                if not _is_video_path(str(src)):
+                    raise HTTPException(400,"请选择原视频")
+                cmd.extend(["--canvas",str(src)])
+            cmd.extend(["--lora",str(adapter)+":1.0","--latent-upscaler",str(up)+":x2:steps="+str(tao)])
+    if os.name=="nt" and isinstance(req,(SwapGenReq,VideoGenReq)) and "--metadata" not in cmd:
+        # Reserve space for RenderSpec fields, paths, JSON quoting and FFmpeg options.
+        payload=json.dumps(req.model_dump(),ensure_ascii=True)
+        if len(payload)+len(subprocess.list2cmdline(cmd))>20000:
+            cmd.extend(["--metadata","sidecar"])
+
+
+def _sampling_controls(cmd, req, cfg, version):
+    if (req.host_refiner or req.guidance_mode != "linear" or req.skip_layers or req.metadata_mode != "embed" or getattr(req, "clip_action", "")) and not tela_version_at_least(version, (0, 5, 21)):
+        raise HTTPException(400, "此选项需要 Tela 0.5.21 或更高版本")
+    if req.guidance_mode != "linear":
+        if cfg <= 1 or not all(re.fullmatch(r"apg|zero-star|tcfg|norm=[0-9]+(?:\.[0-9]+)?", stage) for stage in req.guidance_mode.split(",")):
+            raise HTTPException(400, "请检查引导组合，并将 CFG 设为大于 1")
+        cmd += ["--guidance", req.guidance_mode]
+    if req.skip_layers:
+        for spec in req.skip_layers.split(","):
+            if not re.fullmatch(r"[0-9]{1,2}(?:\.\.[0-9]{1,2})?", spec):
+                raise HTTPException(400, "SLG 层号格式有误")
+            ends = list(map(int, spec.split("..")))
+            if not 0 <= ends[0] <= ends[-1] <= 49:
+                raise HTTPException(400, "SLG 层号须在 0–49 之间")
+        cmd += ["--slg", req.skip_layers]
+    if req.metadata_mode in ("sidecar", "none"):
+        cmd += ["--metadata", req.metadata_mode]
+    if req.host_refiner:
+        cmd += ["--refiner-residency", "host"]
+
+
+def _preview_decoder(models_dir, mode, version):
+    if not tela_version_at_least(version, (0, 5, 22)):
+        return "off" if mode == "off" else "on"
+    if mode in ("linear", "off"):
+        return mode
+    for folder in ("vae_approx", "vae"):
+        for name in ("taeh3_decoder_int8.safetensors", "taeh3.safetensors"):
+            if (Path(models_dir) / folder / name).is_file():
+                return "on:fps=24" if mode == "taeh3_24" else "on:fps=12"
+    return "linear"
+
+
 def compile_video_plan(
     req: "VideoGenReq",
     cfg: dict[str, Any],
@@ -6954,7 +7348,11 @@ def compile_video_plan(
                 pass
 
     is_pure_t2v = submode == "standard" and not img_refs and not items and not refmod_entries
-    if submode == "inpaint":
+    if req.refvsr_steps:
+        prefer_role = "ref2va"
+    elif submode=="multiref" and (req.first_frame or req.last_frame):
+        prefer_role = "fl2va"
+    elif submode == "inpaint":
         prefer_role = "ref2va"
     elif submode == "shots":
         shot_has_frames = bool(
@@ -6963,7 +7361,7 @@ def compile_video_plan(
             or any(isinstance(sh, dict) and (str(sh.get("first_frame") or "").strip() or str(sh.get("last_frame") or "").strip()) for sh in raw_shots_list)
         )
         shot_has_refs = bool(
-            refmod_entries
+            req.shot_refs or refmod_entries
             or any(isinstance(sh, dict) and (sh.get("refmod") or sh.get("refmods") or sh.get("ref")) for sh in raw_shots_list)
         )
         prefer_role = "ref2va" if (shot_has_refs and not shot_has_frames) else "fl2va"
@@ -7546,6 +7944,9 @@ def compile_video_plan(
         if req.text_encoder and req.text_encoder.strip() not in ("", "auto")
         else _resolve_auto_text_encoder_cli(scan_vid, models_dir, text_quant, text_int4)
     )
+    if (text_quant == "int4" or (text_quant == "auto" and text_int4)) and tela_version_at_least(str(doc.get("tela_version") or ""), (0, 5, 22)) and not _resolve_quant_text_encoder_cli(scan_vid, "int4"):
+        _add_conflict(conflicts, cid="missing_int4_encoder", layer="L3", severity="error", hard=True,
+                      message="text=int4 需要预量化文本编码器。仅有 INT8 时请选择 W4A16。")
     cli_vvae = _resolve_effective_video_vae_cli(scan_vid, models_dir)
     cli_avae = _resolve_nested_catalog_vae(scan_vid, "audio_vae_fp32", models_dir)
     tela_caps_vid = doc.get("tela_caps") if isinstance(doc.get("tela_caps"), dict) else compute_tela_capabilities(tela_ver, probe_cli=True)
@@ -7683,6 +8084,33 @@ def compile_video_plan(
         str(req.seed),
     ]
 
+    if req.clip_action:
+        if req.clip_action not in ("extend", "dub") or submode != "standard" or req.ref_image:
+            raise HTTPException(400, "续写或配音请使用文生模式并移除首帧图")
+        source = _ensure_upload_path(req.clip_source)
+        if not _is_video_path(str(source)):
+            raise HTTPException(400, "请选择视频素材")
+        spec = str(source)
+        if req.clip_action == "extend":
+            if req.anchor_frames:
+                spec += f":{req.anchor_frames}"
+            if req.anchor_at:
+                spec += f":at={req.anchor_at}"
+            if req.anchor_silent:
+                spec += ":no-audio"
+            if req.anchor_soft:
+                spec += ":soft"
+            if req.inherit_size:
+                idx = cmd.index("--size")
+                del cmd[idx:idx+2]
+        cmd += ["--" + req.clip_action, spec]
+        if req.clip_action == "dub":
+            for flag in ("--frames", "--size"):
+                if flag in cmd:
+                    idx = cmd.index(flag)
+                    del cmd[idx:idx + 2]
+            cmd[cmd.index("--audio") + 1] = "generate"
+    _sampling_controls(cmd, req, eff_cfg, tela_ver)
     if eff_cfg > 1.0 and neg_prompt_arg:
         cmd += ["--prompt-neg", neg_prompt_arg]
 
@@ -7731,6 +8159,9 @@ def compile_video_plan(
         ):
             cmd += ["--ref", rspec]
     elif submode == "multiref":
+        for key, raw in (("--first-frame",req.first_frame),("--last-frame",req.last_frame)):
+            if raw:
+                cmd.extend([key,str(_ensure_upload_path(raw))])
         ordered = img_refs + vid_refs + aud_refs
         mp_cap = "0.92mp" if len(img_refs) <= 2 else "0.5mp"
         for rspec in _validate_and_format_ref_list(
@@ -7747,6 +8178,11 @@ def compile_video_plan(
             cmd += ["--first-frame", req.first_frame.strip()]
         if req.last_frame.strip():
             cmd += ["--last-frame", req.last_frame.strip()]
+        for raw in req.shot_refs:
+            ref = _ensure_upload_path(raw)
+            if ref.suffix.lower() not in _IMAGE_EXTS:
+                raise HTTPException(400, "请上传故事板参考图片")
+            cmd += ["--ref", str(ref)]
         cmd += ["--shots", shots_arg]
     else:
         if img_refs:
@@ -7853,8 +8289,9 @@ def compile_video_plan(
     for ds in dial_specs:
         cmd += ["--dial", ds]
     cmd += extra_tokens
+    _final_render_options(cmd, req, cfg, doc, conflicts)
     if "--preview" not in cmd:
-        cmd += ["--preview", "on"]
+        cmd += ["--preview", _preview_decoder(models_dir, "off" if req.clip_action == "dub" else (req.preview_mode if req.preview_mode != "auto" else cfg.get("preview_decoder", "auto")), tela_ver)]
     if submode != "shots":
         cmd += ["--prompt", prompt_arg]
 
@@ -8487,6 +8924,9 @@ def compile_swap_plan(
         if req.text_encoder and req.text_encoder.strip() not in ("", "auto")
         else _resolve_auto_text_encoder_cli(scan_rm, models_dir, text_quant, text_int4)
     )
+    if (text_quant == "int4" or (text_quant == "auto" and text_int4)) and tela_version_at_least(str(doc.get("tela_version") or ""), (0, 5, 22)) and not _resolve_quant_text_encoder_cli(scan_rm, "int4"):
+        _add_conflict(conflicts, cid="missing_int4_encoder", layer="L3", severity="error", hard=True,
+                      message="text=int4 需要预量化文本编码器。仅有 INT8 时请选择 W4A16。")
     cli_swap_vvae = _resolve_effective_video_vae_cli(scan_rm, models_dir)
     cli_swap_avae = _resolve_nested_catalog_vae(scan_rm, "audio_vae_fp32", models_dir)
     tela_caps_swap = doc.get("tela_caps") if isinstance(doc.get("tela_caps"), dict) else compute_tela_capabilities(tela_ver, probe_cli=True)
@@ -8636,6 +9076,7 @@ def compile_swap_plan(
         str(req.seed),
     ]
 
+    _sampling_controls(cmd, req, eff_cfg, tela_ver)
     if eff_cfg > 1.0 and neg_prompt_arg:
         cmd += ["--prompt-neg", neg_prompt_arg]
 
@@ -8736,8 +9177,9 @@ def compile_swap_plan(
     for ds in dial_specs_sw:
         cmd += ["--dial", ds]
     cmd += extra_tokens
+    _final_render_options(cmd, req, cfg, doc, conflicts)
     if "--preview" not in cmd:
-        cmd += ["--preview", "on"]
+        cmd += ["--preview", _preview_decoder(models_dir, cfg.get("preview_decoder", "auto"), tela_ver)]
     cmd += ["--prompt", prompt_arg]
 
     stage_sizes_sw = _compute_pipeline_stage_sizes(
@@ -9023,6 +9465,9 @@ def compile_image_plan(
         if req.text_encoder and req.text_encoder.strip() not in ("", "auto")
         else _resolve_auto_text_encoder_cli(scan_img, models_dir, text_quant, text_int4)
     )
+    if (text_quant == "int4" or (text_quant == "auto" and text_int4)) and tela_version_at_least(str(doc.get("tela_version") or ""), (0, 5, 22)) and not _resolve_quant_text_encoder_cli(scan_img, "int4"):
+        _add_conflict(conflicts, cid="missing_int4_encoder", layer="L3", severity="error", hard=True,
+                      message="text=int4 需要预量化文本编码器。仅有 INT8 时请选择 W4A16。")
     cli_img_vvae = _resolve_effective_video_vae_cli(scan_img, models_dir)
     cli_img_avae = _resolve_nested_catalog_vae(scan_img, "audio_vae_fp32", models_dir)
     tela_caps_img = doc.get("tela_caps") if isinstance(doc.get("tela_caps"), dict) else compute_tela_capabilities(tela_ver, probe_cli=True)
@@ -9090,6 +9535,9 @@ def compile_image_plan(
         "--seed",
         str(req.seed),
     ]
+    if tw * th >= 7_500_000 and "--spark" not in cmd:
+        cmd += ["--spark", "on"]
+    _sampling_controls(cmd, req, float(req.cfg or 1.0), tela_ver)
     if float(req.cfg or 1.0) > 1.0 and neg_prompt_arg:
         cmd += ["--prompt-neg", neg_prompt_arg]
     for rm in refmod_entries:
@@ -9144,8 +9592,9 @@ def compile_image_plan(
     for ds in dial_specs_img:
         cmd += ["--dial", ds]
     cmd += extra_tokens
+    _final_render_options(cmd, req, cfg, doc, conflicts)
     if "--preview" not in cmd:
-        cmd += ["--preview", "on"]
+        cmd += ["--preview", _preview_decoder(models_dir, cfg.get("preview_decoder", "auto"), tela_ver)]
     cmd += ["--prompt", prompt_arg, "-o", out_path_str]
 
     model_conflicts: list[dict[str, Any]] = []
@@ -9340,8 +9789,9 @@ def compile_upscale_plan(
     extra_tokens = parse_extra_cli_args(req.extra_args)
     conflicts.extend(_audit_extra_cli_args(extra_tokens, gpu_cc, tela_version=tela_ver))
     cmd += extra_tokens
+    _final_render_options(cmd, req, cfg, doc, conflicts)
     if "--preview" not in cmd:
-        cmd += ["--preview", "on"]
+        cmd += ["--preview", _preview_decoder(models_dir, cfg.get("preview_decoder", "auto"), tela_ver)]
     cmd += ["-o", out_path_str]
 
     mode_cn = {"low": "最低保守", "recommended": "推荐安全", "high": "最高激进", "custom": "手动自定义"}.get(resolved_bmode, "推荐安全")
@@ -9723,6 +10173,8 @@ class DownloadReq(BaseModel):
 
 
 class QuantizeReq(BaseModel):
+    av_lambda: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    keep_int8_blocks: str = ""
     src_checkpoint: str
     format: str = "int4"  # int4 | nvfp4
     dst_filename: str = ""
@@ -9745,6 +10197,9 @@ class DeleteRefModReq(BaseModel):
 
 
 class SettingsReq(BaseModel):
+    video_codec: str | None = None
+    video_preset: str | None = None
+    preview_decoder: str | None = None
     models_dir: str | None = None
     gpu_device: int | None = None
     vram_policy: str | None = None
@@ -9813,6 +10268,11 @@ class AiWritePromptReq(BaseModel):
     aspect: str = ""
 
 
+def _environment_lock(backgrounds, count):
+    refs = ", ".join(f"<Picture {i}>" for i in sorted(set(backgrounds)) if 2 <= i <= count + 1)
+    return ("Use <Picture 1> as the sole character identity. Match the environment and lighting to "+refs+" exclusively for scenery.") if refs else ""
+
+
 class PolishPromptReq(BaseModel):
     mode: str  # image | video_base | video_standard | video_multiref | video_fl2va | swap | viggle_edit
     raw_text: str
@@ -9827,6 +10287,7 @@ class PolishPromptReq(BaseModel):
     char_type: str = "realistic"
     prompt_style: str = "concise"
     is_turnaround: bool = False
+    backgrounds: list[int] = []
     extra_ref_count: int = 0
     target_desc: str = ""
     seconds: float = 5.0
@@ -9836,6 +10297,7 @@ class PolishPromptReq(BaseModel):
 class SwapWatchReq(BaseModel):
     role_image: str = ""
     guide_video: str = ""
+    backgrounds: list[int] = []
     extra_images: list[str] = []
     prompt_style: str = "h3_6section"
     swap_engine: str = "ref2va"
@@ -9871,6 +10333,10 @@ class PromptItemReq(BaseModel):
 
 
 class ImageGenReq(BaseModel):
+    host_refiner: bool = False
+    guidance_mode: str = "linear"
+    skip_layers: str = ""
+    metadata_mode: str = "embed"
     image_submode: str = "standard"  # standard | inpaint
     checkpoint: str = "auto"
     lora: str = "none"
@@ -9925,6 +10391,21 @@ class ImageGenReq(BaseModel):
 
 
 class VideoGenReq(BaseModel):
+    spectral: str = "off"
+    refvsr_steps: int = 0
+    refvsr_source: str = ""
+    host_refiner: bool = False
+    anchor_frames: int = Field(default=0, ge=0, le=4096)
+    anchor_at: int = Field(default=0, ge=0, le=4096)
+    anchor_soft: bool = False
+    anchor_silent: bool = False
+    inherit_size: bool = False
+    clip_action: str = ""
+    clip_source: str = ""
+    guidance_mode: str = "linear"
+    skip_layers: str = ""
+    metadata_mode: str = "embed"
+    preview_mode: str = "auto"
     checkpoint: str = "auto"
     lora: str = "auto"
     lora_strength: float = 1.0
@@ -9962,6 +10443,7 @@ class VideoGenReq(BaseModel):
     facefix: bool = False
     color_match: str = "off"  # off | reinhard
     refmods: list[Any] = []
+    shot_refs: list[str] = Field(default_factory=list, max_length=9)
     shots: list[dict[str, Any]] = []
     shots_follow_first: bool = True
     shots_split_export: bool = False
@@ -10019,6 +10501,13 @@ class VideoGenReq(BaseModel):
 
 
 class SwapGenReq(BaseModel):
+    spectral: str = "off"
+    refvsr_steps: int = 0
+    refvsr_source: str = ""
+    host_refiner: bool = False
+    guidance_mode: str = "linear"
+    skip_layers: str = ""
+    metadata_mode: str = "embed"
     swap_engine: str = "ref2va"  # ref2va | viggle_swap | viggle_edit
     checkpoint: str = "auto"
     lora: str = "auto"
@@ -10882,6 +11371,40 @@ def api_task_state() -> dict[str, Any]:
         }
 
 
+_power_ticket = None
+_power_lock = threading.Lock()
+
+
+@app.post("/api/queue/power")
+def queue_power(request: Request, action: str, ticket: str = ""):
+    global _power_ticket
+    origin = urlparse(request.headers.get("origin", ""))
+    if (request.client is None or request.client.host not in ("127.0.0.1", "::1")
+            or origin.hostname not in ("localhost", "127.0.0.1", "::1")
+            or origin.netloc != request.headers.get("host")
+            or request.headers.get("x-sts-power") != "1" or os.name != "nt"):
+        raise HTTPException(403, "仅限本机工作台")
+    with _power_lock:
+        q = QUEUE_CTRL.snapshot()
+        if action == "arm" and q["active"] and not q["paused"]:
+            token = secrets.token_urlsafe(24)
+            _power_ticket = (token, q["completion_seq"] + q["total_queued"], time.monotonic(), (q["pending"] or [q["active"]])[-1]["id"])
+            return {"ticket": token}
+        if not _power_ticket or not secrets.compare_digest(ticket, _power_ticket[0]):
+            raise HTTPException(409, "请在生成期间开启")
+        _, seq, start, last_id = _power_ticket
+        _power_ticket = None
+        if action == "cancel":
+            return {"cancelled": True}
+        last = q.get("last_completed") or {}
+        if (action != "finish" or not 60 <= time.monotonic() - start <= 86400 or
+                q["completion_seq"] != seq or last.get("id") != last_id or last.get("status") != "done"
+                or q["total_queued"] or q["paused"] or q["system_busy"] or TASKS.running or UPDATE_BUSY.is_set()):
+            raise HTTPException(409, "队列已变化，取消关机")
+        subprocess.run([str(Path(os.environ["SystemRoot"]) / "System32" / "shutdown.exe"), "/s", "/t", "0"], check=True)
+        return {"ok": True}
+
+
 @app.post("/api/task/cancel")
 def api_task_cancel() -> dict[str, Any]:
     TASKS.cancel()
@@ -11048,6 +11571,11 @@ def api_parse_comfy_recipe(req: ComfyParseReq) -> dict[str, Any]:
 
 @app.post("/api/pick-folder")
 def api_pick_folder(request: Request) -> dict[str, str]:
+    if sys.platform.startswith("linux"):
+        for exe, args in [("zenity",["--file-selection","--directory"]), ("kdialog",["--getexistingdirectory"]), ("yad",["--file","--directory"])]:
+            if shutil.which(exe):
+                result = subprocess.run([exe,*args],capture_output=True,text=True)
+                return {"path": result.stdout.strip() if result.returncode==0 else ""}
     if os.name != "nt":
         return {"path": ""}
     title = message("请选择文件夹", request_language(request.headers.get("accept-language", ""))).replace("'", "''")
@@ -11195,7 +11723,7 @@ def api_save_settings(req: SettingsReq) -> dict[str, Any]:
         cfg["vram_policy"] = raw_pol
     if req.vram_budget_mode is not None:
         raw_bm = str(req.vram_budget_mode).strip().lower()
-        if raw_bm not in ("recommended", "low", "high", "custom"):
+        if raw_bm not in ("recommended", "low", "high", "custom", "unlimited"):
             raise HTTPException(status_code=400, detail="无效的显存预算档位 (vram_budget_mode)")
         cfg["vram_budget_mode"] = raw_bm
     if req.vram_budget_custom_gb is not None:
@@ -11266,6 +11794,11 @@ def api_save_settings(req: SettingsReq) -> dict[str, Any]:
             except OSError as exc:
                 raise HTTPException(status_code=400, detail=f"无法创建内存溢出目录 {sp}：{exc}") from exc
         cfg["spill_dir"] = sdir
+    if req.video_codec in ("auto","libx264","h264_nvenc"):
+        cfg["video_codec"] = req.video_codec
+        cfg["video_preset"] = req.video_preset or ""
+    if req.preview_decoder in ("auto","linear","off","taeh3_12","taeh3_24"):
+        cfg["preview_decoder"] = req.preview_decoder
     if req.text_quant is not None:
         cfg["text_quant"] = _normalize_text_quant(req.text_quant)
         cfg["text_int4"] = cfg["text_quant"] == "int4"
@@ -12017,6 +12550,9 @@ def _ensure_download_sdks() -> None:
 
 
 def _is_valid_downloaded_model(file_path: Path, category: str, gpu_cc: int = 0) -> bool:
+    if category == "vae_approx" and file_path.name == "taeh3_decoder_int8.safetensors":
+        return (file_path.is_file() and file_path.stat().st_size == 9902232 and
+                hashlib.sha256(file_path.read_bytes()).hexdigest() == "47d3537c5185220f9b47f779ab83ef0b5ac38ab0e65aa782aaf83bb46bb826ab")
     min_bytes = 16 if category == "dials" else 5 * 1024 * 1024
     if not file_path.is_file() or file_path.stat().st_size < min_bytes:
         return False
@@ -12025,6 +12561,8 @@ def _is_valid_downloaded_model(file_path: Path, category: str, gpu_cc: int = 0) 
     if category == "text_encoders":
         allow_amp = tela_version_at_least(get_tela_version(), (0, 5, 11))
         return bool(inspect_text_encoder_header(file_path, gpu_cc=gpu_cc, allow_ampere_nvfp4=allow_amp).get("valid"))
+    if category == "latent_upscale_models" and file_path.name=="upsampler.safetensors":
+        return bool(_read_safetensors_header(file_path)[0])
     if category == "latent_upscale_models":
         return bool(inspect_latent_upscaler_header(file_path).get("valid"))
     if category == "model_patches":
@@ -12061,9 +12599,11 @@ def _worker_download_models(model_ids: list[str], models_dir: Path, gpu_cc: int 
     completed: list[str] = []
     tmp_dl = models_dir / "_studio_dl_tmp"
 
-    for idx, item in enumerate(targets, start=1):
+    def download_one(entry):
+        idx, item = entry
+        tmp_dl = models_dir / "_studio_dl_tmp" / item["id"]
         if TASKS.cancel_flag:
-            break
+            raise RuntimeError("下载任务已取消")
         cat_dir = models_dir / item["category"]
         cat_dir.mkdir(parents=True, exist_ok=True)
         final_dst = cat_dir / item["filename"]
@@ -12072,7 +12612,7 @@ def _worker_download_models(model_ids: list[str], models_dir: Path, gpu_cc: int 
             TASKS.log(f"[{idx}/{total}] ✓ 校验完整，自动跳过：{item['name']} ({item['filename']})")
             TASKS.set_download_item(item["id"], state="installed")
             completed.append(item["filename"])
-            continue
+            return
         elif final_dst.is_file():
             TASKS.log(f"[{idx}/{total}] ⚠ 检测到不完整残缺文件，将重新下载：{item['filename']}")
 
@@ -12162,6 +12702,11 @@ def _worker_download_models(model_ids: list[str], models_dir: Path, gpu_cc: int 
         TASKS.log(f"  ✓ 下载并校验就位：{final_dst}")
         completed.append(item["filename"])
 
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        for offset in range(0, total, 2):
+            list(pool.map(download_one, enumerate(targets[offset:offset + 2], start=offset + 1)))
+    if TASKS.cancel_flag:
+        raise RuntimeError("下载任务已取消")
     return {"ok": True, "completed": completed}
 
 
@@ -12247,6 +12792,8 @@ def _worker_quantize(
     category: str = "diffusion_models",
     extra_roots: list[Path] | None = None,
     cfg: dict[str, Any] | None = None,
+    av_lambda: float | None = None,
+    keep_int8_blocks: str = "",
 ) -> dict[str, Any]:
     cat_sub = "text_encoders" if category == "text_encoders" else "diffusion_models"
     base_dir = (models_dir / cat_sub).resolve()
@@ -12295,6 +12842,10 @@ def _worker_quantize(
         "-o",
         str(dst_path),
     ]
+    if av_lambda is not None:
+        cmd += ["--av-lambda", str(av_lambda)]
+    if keep_int8_blocks:
+        cmd += ["--keep-int8-blocks", keep_int8_blocks]
     TASKS.log(f"执行本机 {qfmt.upper()} 权重压制 ({cat_sub})：{src_ckpt} -> {final_name}")
     rc = TASKS.run_cmd(cmd, env=_tela_runtime_env(cfg if isinstance(cfg, dict) else load_config()))
     if rc != 0 or not dst_path.is_file():
@@ -12308,6 +12859,13 @@ def api_quantize(req: QuantizeReq) -> dict[str, Any]:
     cfg = load_config()
     if not cfg.get("models_dir"):
         raise HTTPException(status_code=400, detail="尚未配置模型目录")
+    if req.keep_int8_blocks:
+        for segment in req.keep_int8_blocks.split(","):
+            if not re.fullmatch(r"[0-9]{1,2}(-[0-9]{1,2})?", segment):
+                raise HTTPException(400, "请用逗号分隔层号或范围")
+            ends = list(map(int, segment.split("-")))
+            if not 0 <= ends[0] <= ends[-1] <= 49:
+                raise HTTPException(400, "层号须在 0–49 之间且范围递增")
     qfmt = "nvfp4" if (req.format or "").lower().strip() == "nvfp4" else "int4"
     cat = "text_encoders" if (req.category or "").strip().lower() == "text_encoders" else "diffusion_models"
     doc = run_tela_doctor(cfg["models_dir"])
@@ -12326,7 +12884,7 @@ def api_quantize(req: QuantizeReq) -> dict[str, Any]:
         int(doc.get("gpu_count") or 1),
         cat,
         _fallback_model_roots(cfg, doc),
-        cfg,
+        cfg, req.av_lambda, req.keep_int8_blocks,
     )
     return {"ok": True, "dst_filename": dst_name, "category": cat}
 
@@ -12925,10 +13483,48 @@ def _write_output_meta(out_path: Path, payload: dict[str, Any]) -> None:
         pass
 
 
+_thumb_slots = threading.BoundedSemaphore(2)
+
+
+@app.get("/api/thumb")
+def gallery_thumbnail(src: str):
+    from PIL import Image, ImageOps
+    parts = src.split("/", 3)
+    if len(parts) != 4 or parts[:2] != ["", "outputs"] or parts[2] not in ("videos", "swaps", "images", "upscales"):
+        raise HTTPException(400, "无效作品路径")
+    root = (OUTPUT_DIR / parts[2]).resolve()
+    path = (root / parts[3]).resolve()
+    if not _is_within(path, root) or not path.is_file() or path.suffix.lower() not in (".mp4", ".jpg", ".png", ".webp"):
+        raise HTTPException(404, "作品不存在")
+    stat = path.stat()
+    key = hashlib.sha256(f"{path}:{stat.st_mtime_ns}:{stat.st_size}".encode()).hexdigest()
+    cache = OUTPUT_DIR / "_thumbs"
+    cache.mkdir(exist_ok=True)
+    dst = cache / (key + ".jpg")
+    with _thumb_slots:
+        if not dst.is_file():
+            with tempfile.TemporaryDirectory(dir=cache) as work:
+                temp = Path(work) / "frame.jpg"
+                if path.suffix.lower() == ".mp4":
+                    ff = find_tool("ffmpeg")
+                    if not ff:
+                        raise HTTPException(503, "缺少 FFmpeg")
+                    subprocess.run([str(ff), "-nostdin", "-v", "error", "-threads", "2", "-i", str(path),
+                                    "-frames:v", "1", "-vf", "scale=400:300:force_original_aspect_ratio=decrease",
+                                    str(temp)], check=True, timeout=20, capture_output=True)
+                else:
+                    with Image.open(path) as im:
+                        im.thumbnail((400, 300))
+                        ImageOps.exif_transpose(im).convert("RGB").save(temp, quality=83)
+                if not dst.exists():
+                    os.replace(temp, dst)
+    return FileResponse(dst, media_type="image/jpeg")
+
+
 @app.get("/api/gallery")
 def api_gallery(kind: str = "") -> dict[str, Any]:
     want = (kind or "").strip().lower()
-    per_kind_limit = 40 if want in ("swap", "video", "image", "upscale") else 24
+    per_kind_limit = 40 if want in ("swap", "video", "image", "upscale") else 240
     items: list[dict[str, Any]] = []
     for folder, item_kind in (("swaps", "swap"), ("videos", "video"), ("images", "image"), ("upscales", "upscale")):
         if want in ("swap", "video", "image", "upscale") and item_kind != want:
@@ -13041,6 +13637,8 @@ def api_open_folder() -> dict[str, Any]:
             env={**os.environ, "SKYHOWL_OUTPUT_FOLDER": str(path)},
             creationflags=subprocess.CREATE_NO_WINDOW, check=True, timeout=10,
         )
+    elif sys.platform.startswith("linux"):
+        subprocess.Popen(["xdg-open",str(path)])
     return {"ok": True, "path": str(path)}
 
 
@@ -13146,6 +13744,92 @@ def _parse_llm_json(raw: str) -> dict[str, Any]:
     return obj
 
 
+# Version-bound canvas overlays. Silently fall back to the bundled workspace
+# after a Studio upgrade. The only external source is the STS release account.
+_board_mutex = threading.Lock()
+_board_repo = "Skyhowl-AI/SkyHowl-Tela-Studio"
+_board_asset = "sts-canvas-v1.js"
+
+
+def _board_dir():
+    base = STUDIO_DIR / "static"
+    folder = base / "canvas" / STUDIO_VERSION
+    if folder.resolve() != base.resolve() / "canvas" / STUDIO_VERSION:
+        raise HTTPException(400,"Invalid canvas path")
+    return folder
+
+
+def _board_asset_info():
+    release = auto_update.release_info(_board_repo)
+    prefix = f"https://github.com/{_board_repo}/releases/download/{release['tag_name']}/"
+    for asset in release.get("assets",[]):
+        if asset.get("name") != _board_asset:
+            continue
+        digest = asset.get("digest","") or ""
+        if asset["browser_download_url"] != prefix + _board_asset or not re.fullmatch("sha256:[a-f0-9]{64}",digest):
+            raise HTTPException(400,"Invalid patch origin or SHA-256")
+        return asset["browser_download_url"], digest[7:]
+    return None
+
+
+def _board_write(folder,name,data):
+    folder.mkdir(parents=True,exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=folder,delete=False) as f:
+        f.write(data)
+    Path(f.name).replace(folder/name)
+
+
+@app.get("/api/board/patch")
+def board_status():
+    path = _board_dir()/"active.js"
+    return {"active":path.is_file() and not path.is_symlink(), "backup":(path.parent/"previous.js").is_file()}
+
+
+@app.post("/api/board/patch/{action}")
+def board_patch(action:str, request:Request):
+    if request.headers.get("content-type") != "application/json" or action not in ("check","apply","rollback"):
+        raise HTTPException(400,"Invalid patch request")
+    with _board_mutex:
+        folder = _board_dir()
+        active, prev = folder/"active.js", folder/"previous.js"
+        if active.is_symlink() or prev.is_symlink():
+            raise HTTPException(400,"Invalid canvas link")
+        if action=="rollback":
+            if not prev.is_file():
+                raise HTTPException(409,"No backup")
+            if prev.stat().st_size:
+                prev.replace(active)
+            else:
+                active.unlink(missing_ok=True)
+                prev.unlink()
+            return {"changed":True}
+        try:
+            info = _board_asset_info()
+            old = active.read_bytes() if active.exists() else b""
+            if not info or hashlib.sha256(old).hexdigest()==info[1]:
+                return {"available":False}
+            if action=="check":
+                return {"available":True}
+            with tempfile.TemporaryDirectory() as tmp:
+                dest = Path(tmp)/_board_asset
+                auto_update.download(info[0],dest,1048576)
+                data = dest.read_bytes()
+                if not data or hashlib.sha256(data).hexdigest()!=info[1] or not data.startswith(b"function openBoard29("):
+                    raise HTTPException(400,"Canvas verification failed")
+                _board_write(folder,"previous.js",old)
+                _board_write(folder,"active.js",data)
+            return {"changed":True}
+        except (requests.RequestException, ValueError, OSError) as e:
+            raise HTTPException(502,str(e)[:160]) from e
+
+
+@app.get("/api/board/media")
+def board_media(url: str):
+    if not re.fullmatch(r"/outputs/(uploads|images|videos|swaps|upscales)/[^/\\:]+[.](png|webp|jpe?g|mp4|mov|mkv|webm)",url,re.I):
+        raise HTTPException(400, "Invalid media")
+    return {"path": str(_ensure_upload_path(str(OUTPUT_DIR / url[9:])))}
+
+
 def _ensure_upload_path(raw_path: str) -> Path:
     """Allows uploaded media as well as outputs/images|videos|swaps|upscales for seamless cross-panel handoff."""
     p = Path(raw_path.strip()).resolve()
@@ -13240,14 +13924,14 @@ def _video_frames_to_data_uri(video_path: Path) -> str:
     if portrait:
         cell_w, cell_h = (288, 512) if cols == 3 else (216, 384)
     else:
-        cell_w, cell_h = (448, 252) if cols == 3 else (336, 189)
+        cell_w, cell_h = (448, 252) if cols == 3 else (352, 198)
     bar, head = 24, 42
     fs = 14 if cell_w >= 288 else 11
     inputs: list[str] = []
     for ts in stamps:
-        inputs += ["-ss", f"{ts:.2f}", "-i", str(video_path)]
+        inputs += ["-threads","1","-ss", f"{ts:.2f}", "-i", str(video_path)]
     fit = (
-        f"scale={cell_w}:{cell_h}:force_original_aspect_ratio=decrease,"
+        f"scale={cell_w}:{cell_h}:force_original_aspect_ratio=decrease:force_divisible_by=2,"
         f"pad={cell_w}:{cell_h}:(ow-iw)/2:(oh-ih)/2,setsar=1"
     )
     font = _frame_label_font()
@@ -13279,22 +13963,25 @@ def _video_frames_to_data_uri(video_path: Path) -> str:
             )
         return graph
 
-    tmp_jpg = OUTPUT_DIR / "cache" / f"_vlm_{os.getpid()}_{int(time.time() * 1000)}.jpg"
-    try:
+    cache = OUTPUT_DIR / "cache"
+    cache.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=cache) as tmp:
+        tmp_jpg = Path(tmp) / "frames.jpg"
+        script = Path(tmp) / "graph.txt"
         proc = None
         for attempt in (("labels", "plain") if font else ("plain",)):
-            graph = _build_graph(attempt == "labels")
-            proc = subprocess.run(
-                [ffmpeg, "-y", "-v", "error", *inputs, "-filter_complex", graph, "-q:v", "2", "-frames:v", "1", str(tmp_jpg)],
-                capture_output=True,
-                timeout=45,
-                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
-            )
+            script.write_text(_build_graph(attempt == "labels"), encoding="utf8")
+            for option in ("-/filter_complex", "-filter_complex_script"):
+                proc = subprocess.run(
+                    [ffmpeg, "-y", "-v", "error", "-nostdin", "-filter_complex_threads", "1", *inputs, option, str(script), "-q:v", "2", "-frames:v", "1", str(tmp_jpg)],
+                    capture_output=True, timeout=45,
+                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+                )
+                if proc.returncode == 0 or b"Unrecognized option" not in proc.stderr:
+                    break
             if proc.returncode == 0 and tmp_jpg.is_file() and tmp_jpg.stat().st_size > 0:
                 return "data:image/jpeg;base64," + base64.b64encode(tmp_jpg.read_bytes()).decode("ascii")
-        raise HTTPException(status_code=500, detail="从原视频抽取画面失败，请确认视频文件完整。")
-    finally:
-        tmp_jpg.unlink(missing_ok=True)
+        raise HTTPException(status_code=500, detail="从原视频抽取画面失败。"+proc.stderr.decode("utf8","replace")[-600:])
 
 
 _LINT_NEG_RE = re.compile(
@@ -13598,7 +14285,7 @@ def api_swap_watch_prompt(req: SwapWatchReq) -> dict[str, Any]:
         {"type": "image_url", "image_url": {"url": _image_to_data_uri(role_path, max_side=640)}},
     ]
     for i, ep in enumerate(extra_paths, 2):
-        content.append({"type": "text", "text": f"<Picture {i}> (Supplementary character/outfit reference):"})
+        content.append({"type": "text", "text": f"<Picture {i}> (environment only):" if i in req.backgrounds else f"<Picture {i}> (Supplementary character/outfit reference):"})
         content.append({"type": "image_url", "image_url": {"url": _image_to_data_uri(ep, max_side=640)}})
     content.append({"type": "text", "text": "<Video 1> sampled frame grid (chronological L->R top->bottom):"})
     content.append({"type": "image_url", "image_url": {"url": _video_frames_to_data_uri(vid_path)}})
@@ -13638,6 +14325,9 @@ def api_swap_watch_prompt(req: SwapWatchReq) -> dict[str, Any]:
             + "describing <Picture 1>'s visible outfit/hair and <Video 1>'s motion/setting without describing the source actor's clothes."
         )
 
+    lock = _environment_lock(req.backgrounds, len(extra_paths))
+    if lock:
+        sys_prompt += "\n" + lock
     try:
         resp = _post_chat_completion(
             _llm_chat_url(cfg["llm_api_base"]),
@@ -13670,9 +14360,11 @@ def api_swap_watch_prompt(req: SwapWatchReq) -> dict[str, Any]:
             meta_out["is_turnaround"] = an["is_turnaround"] or meta_out["is_turnaround"]
         if isinstance(an.get("target_desc"), str):
             meta_out["target_desc"] = re.sub(r"^(the|a|an)\s+", "", an["target_desc"].strip(), flags=re.I)
+        if lock:
+            an["cast"] = [c for c in an.get("cast") or [] if isinstance(c,dict) and str(c.get("pic"))=="1"]
         final_prompt = _compose_six_section(
             an,
-            pic_count,
+            1 if lock else pic_count,
             keep_bg=bool(req.keep_bg),
             keep_audio=bool(req.keep_audio),
             char_type=meta_out["char_type"],
@@ -13687,6 +14379,8 @@ def api_swap_watch_prompt(req: SwapWatchReq) -> dict[str, Any]:
         if isinstance(parsed_meta.get("target_desc"), str):
             meta_out["target_desc"] = re.sub(r"^(the|a|an)\s+", "", parsed_meta["target_desc"].strip(), flags=re.I)
         final_prompt = clean_body
+    if lock:
+        final_prompt += "\n"+lock
 
     lint_warnings = _lint_prompt_density(final_prompt, cfg=1.0, is_viggle_edit=False)
     return {
@@ -14358,7 +15052,13 @@ def api_polish_prompt(req: PolishPromptReq) -> dict[str, Any]:
             aspect=req.aspect,
             is_vision=False,
         )
+        if re.search(r"[一-鿿]", text):
+            sys_prompt = sys_prompt.replace("English", "Chinese")
+            sys_prompt += "\n用中文输出一段图像描述，保留原始引文、专有名词和素材标签。"
 
+    lock = _environment_lock(req.backgrounds, req.extra_ref_count)
+    if lock:
+        sys_prompt += "\n"+lock
     payload: dict[str, Any] = {
         "model": model_name,
         "messages": [{"role": "system", "content": sys_prompt}, {"role": "user", "content": text}],
@@ -14376,7 +15076,7 @@ def api_polish_prompt(req: PolishPromptReq) -> dict[str, Any]:
         )
         if not resp.ok:
             raise HTTPException(status_code=502, detail=f"大模型接口返回错误 ({resp.status_code}): {resp.text[:160]}")
-        return {"prompt": _clean_model_output(_extract_llm_content(resp.json())), "engine": "llm", "window_beats": req_beats}
+        return {"prompt": _clean_model_output(_extract_llm_content(resp.json())) + ("\n"+lock if lock else ""), "engine": "llm", "window_beats": req_beats}
     except HTTPException:
         raise
     except Exception as exc:
@@ -14426,6 +15126,9 @@ def _finalize_render_out_path(tela_target: Path, final_out_path: Path, staged: b
     if not tela_target.is_file():
         return
     final_out_path.parent.mkdir(parents=True, exist_ok=True)
+    side = Path(str(tela_target)+".json")
+    if side.is_file():
+        shutil.move(str(side),str(final_out_path)+".json")
     try:
         shutil.move(str(tela_target), str(final_out_path))
     except OSError:
@@ -14553,8 +15256,11 @@ def _stage_tela_cmd_for_windows(cmd: list[str]) -> tuple[list[str], list[Path]]:
             if val and not val.isascii():
                 out[i + 1] = _win_short_path(val) or val
             i += 2
-        elif flag in ("-i", "--input", "--first-frame", "--last-frame", "--canvas", "--in"):
+        elif flag in ("-i", "--input", "--first-frame", "--last-frame", "--canvas", "--in", "--dub", "--from"):
             out[i + 1] = _stage_tela_input_path(val, staged_files, prefix="in")
+            i += 2
+        elif flag == "--extend":
+            out[i + 1] = _stage_tela_colon_spec(val, staged_files, prefix="extend")
             i += 2
         elif flag == "--ref":
             out[i + 1] = _stage_tela_ref_spec(val, staged_files)
@@ -14895,6 +15601,29 @@ def _resolve_runtime_seed(seed: int | None, *, avoid: set[int] | None = None) ->
     return secrets.randbelow(2_147_483_647) + 1
 
 
+def _preload_image(req: ImageGenReq):
+    cfg = load_config()
+    doc = run_tela_doctor(cfg["models_dir"])
+    req = req.model_copy(update={"prompt": "preload", "seed": 0})
+    plan = compile_image_plan(req, cfg, doc)
+    _raise_if_plan_blocked(plan)
+    inject_nvidia_cuda_paths()
+    return resident.preload(plan["cmd"], _tela_runtime_env(cfg), TASKS)
+
+
+@app.post("/api/resident/preload")
+def api_resident_preload(req: ImageGenReq):
+    if resident.mode == "render":
+        raise HTTPException(409, "请先应用智能常驻或始终常驻")
+    if not load_config().get("models_dir"):
+        raise HTTPException(400, "请先配置模型目录")
+    if (req.extra_args.strip() or req.ref_image or req.ref_images or req.refmods or
+            req.image_submode != "standard" or req.upscaler not in ("", "off")):
+        raise HTTPException(400, "预加载仅支持普通文生图，不支持参考图、重绘、超分和附加命令")
+    TASKS.start_task("resident_preload", "预加载生图模型", _preload_image, req)
+    return {"ok": True}
+
+
 def _worker_gen_image(
     req: ImageGenReq,
     cfg: dict[str, Any],
@@ -14959,7 +15688,10 @@ def _worker_gen_image(
         TASKS.log(f"执行超清生图 ({size}, 底座: {final_ckpt}, 参考图={len(refs)}) ...")
     TASKS.log(f"实际随机种子：{actual_seed}" if orig_seed < 0 else f"固定种子：{actual_seed}")
     try:
-        rc = TASKS.run_cmd(plan["cmd"], env=_tela_runtime_env(cfg), capture_tela_hud=True)
+        inject_nvidia_cuda_paths()
+        served = not req.extra_args.strip() and resident.image(
+            plan["cmd"], prompt, tela_out_path, _tela_runtime_env(cfg), TASKS)
+        rc = 0 if served else TASKS.run_cmd(plan["cmd"], env=_tela_runtime_env(cfg), capture_tela_hud=True)
         if rc == 0:
             _finalize_render_out_path(tela_out_path, out_path, is_staged)
     finally:
@@ -14983,6 +15715,7 @@ def _worker_gen_image(
     )
     _write_output_meta(out_path, {
         "kind": "image",
+        "engine_route": "serve" if served else "render",
         "created_at": datetime.datetime.now().isoformat(timespec="seconds"),
         "checkpoint": final_ckpt,
         "lora": final_lora,
@@ -15003,6 +15736,7 @@ def _worker_gen_image(
     _record_last_run("image", checkpoint=final_ckpt, lora=final_lora, size=actual_size, quant=str(cfg.get("text_quant") or ""), name=out_path.stem)
     return {
         "kind": "image",
+        "engine_route": "serve" if served else "render",
         "path": str(out_path),
         "url": out_url,
         "name": out_path.name,
@@ -15389,6 +16123,8 @@ def _worker_gen_video(
     output_seconds = media.get("duration") or frames / 24.0
     output_frames = media.get("nb_frames") or round(output_seconds * (media.get("fps") or 24.0))
     meta_seconds, meta_frames = output_seconds, output_frames
+    if (req.clip_action == "dub" or (req.clip_action == "extend" and req.inherit_size)) and media.get("width") and media.get("height"):
+        target_size = f"{media['width']}x{media['height']}"
 
     actual_size = _resolve_actual_output_size(
         out_path,
@@ -16742,6 +17478,7 @@ def main() -> None:
     try:
         server.run()
     finally:
+        resident.stop()
         try:
             MCP_SERVER.stop()
         except Exception:

@@ -1,4 +1,8 @@
-# SkyHowl Tela Studio 0.1.7
+# SkyHowl Tela Studio 0.2.10
+
+当前安装与引擎版本参见 README.md。以下为历史版本的开发记录。
+
+## SkyHowl Tela Studio 0.1.7
 
 基于 Shawll（panxxpan）的 Tela H3 Studio 0.3.3，本版融合了 0.3.7 的生成预览、素材引用、专业工作区与模型管理。保留上游 LICENSE，SkyHowl 的界面、版本更新与启动器改动见 CHANGELOG。默认只监听本地回环地址，端口从 18774 起。
 

@@ -14,6 +14,16 @@ from typing import Any
 # Core base stack (4 files, ~18.7-19.7 GB with v0.5.1 4-bit Qwen3-VL, or ~31.1 GB with INT8):
 # video_vae_int8_convrot bundles full FP16/F32 encoder weights, so video_vae_fp16 (4.8 GB) is optional.
 MODEL_CATALOG: list[dict[str, Any]] = [
+    {"id": "taomate_upsampler", "name": "TaoMate RefVSR \u00b7 upsampler", "category": "latent_upscale_models", "filename": "upsampler.safetensors", "alt_filenames": [], "size_gb": 1.38, "group": "refvsr", "role": "refvsr", "badge": "2K", "desc": "TaoMate RefVSR", "ms_repo": "", "ms_path": "", "hf_repo": "TaoLiveAIGC/TaoMate-RefVSR", "hf_path": "upsampler.safetensors"},
+    {"id": "taomate_adapter", "name": "TaoMate RefVSR \u00b7 adapter", "category": "loras", "filename": "adapter.safetensors", "alt_filenames": [], "size_gb": 2.48, "group": "refvsr", "role": "refvsr", "badge": "2K", "desc": "TaoMate RefVSR", "ms_repo": "", "ms_path": "", "hf_repo": "TaoLiveAIGC/TaoMate-RefVSR", "hf_path": "adapter.safetensors"},
+    {
+        "id": "preview_taeh3_int8", "name": "TAEH3 INT8 · 12/24 fps",
+        "category": "vae_approx", "filename": "taeh3_decoder_int8.safetensors",
+        "alt_filenames": [], "size_gb": 0.01, "group": "preview", "role": "preview",
+        "badge": "TAEH3", "desc": "视频采样实时预览",
+        "hf_repo": "sfumato-ai/TAEH3", "hf_path": "taeh3_decoder_int8.safetensors",
+        "ms_repo": "", "ms_path": "",
+    },
     # ---------- CORE BASE STACK (Text Encoders & VAEs) ----------
     {
         "id": "qwen3vl_int4",
@@ -860,6 +870,11 @@ def inspect_h3_lora_header(file_path: Path) -> dict[str, Any]:
         return res
     res["is_h3_family"] = True
 
+    if any(k.startswith("lora_unet_") and "blocks_" in k for k in keys) and is_h3_related_filename(rel_low):
+        if all(k.endswith((".alpha", ".lora_up.weight", ".lora_down.weight")) for k in keys):
+            res["valid_tela_lora"] = True
+            res["format"] = "kohya"
+            return res
     bad_keys = [k for k in keys if not k.endswith(LEGAL_TELA_LORA_SUFFIXES)]
     if bad_keys:
         res["reason"] = f"含非标准 LoRA 权重层 ({bad_keys[0]})，属 ComfyUI 专属 Patch，Tela 暂不支持"
@@ -877,7 +892,7 @@ def inspect_h3_lora_header(file_path: Path) -> dict[str, Any]:
     return res
 
 
-def inspect_safetensors_header(file_path: Path, gpu_cc: int = 0) -> dict[str, Any]:
+def inspect_safetensors_header(file_path: Path, gpu_cc: int = 0, tela_version: str = "") -> dict[str, Any]:
     """Reads safetensors JSON header (<2ms) to check completeness, format, and Tela compatibility."""
     info: dict[str, Any] = {
         "valid": False,
@@ -935,7 +950,9 @@ def inspect_safetensors_header(file_path: Path, gpu_cc: int = 0) -> dict[str, An
         info["reason"] = "仅含 Block Sidecar（缺 adaln_t_table），非自包含权重；请下载完整版或用 tela quantize 导出"
         return info
 
-    if has_time_embedder and not has_adaln_table and precision not in ("int4", "nvfp4"):
+    if (has_time_embedder and not has_adaln_table and precision not in ("int4", "nvfp4")
+            and not (((_parse_ver_tuple(tela_version) or (0, 0, 0)) >= (0, 5, 21))
+                     and re.fullmatch(r"minimax_h3_(ref2va|fl2va)_(bf16|int8_convrot)\.safetensors", name_low))):
         info["reason"] = "未剪枝原版（缺 adaln_t_table），Tela 不支持；请使用带 pruned / int4 / nvfp4 的权重"
         return info
 
@@ -1339,6 +1356,9 @@ def inspect_text_encoder_header(
         return res
 
     keys = [k for k in header.keys() if k != "__metadata__"]
+    if any(k.endswith("weight_s_rel") for k in keys):
+        res["reason"] = "分组 W4/W6 文本编码器不兼容，请选择原生 Qwen3-VL 权重"
+        return res
     is_nvfp4 = (
         "nvfp4" in name_low
         or "awq" in name_low
@@ -1618,6 +1638,8 @@ def scan_models_directory(
         ck = (os.path.normcase(str(root)), category)
         if ck not in cat_files_cache:
             cat_files_cache[ck] = _iter_category_safetensors(root / category)
+            if root != search_roots[0][0] and category not in ("unet", "checkpoints"):
+                cat_files_cache[ck].extend(p for p in root.glob("*.safetensors") if p.is_file())
         return cat_files_cache[ck]
 
     for item in MODEL_CATALOG:
@@ -1627,6 +1649,10 @@ def scan_models_directory(
         matched_abs = ""
         matched_fb = False
         cat_folders = ("diffusion_models", "upscale_models") if item.get("role") == "upscaler" else (item["category"],)
+        if item.get("role") == "preview":
+            cat_folders = ("vae_approx", "vae")
+        if "diffusion_models" in cat_folders:
+            cat_folders += ("unet", "checkpoints")
         for root, is_fb in search_roots:
             for folder in cat_folders:
                 cat_dir = root / folder
@@ -1649,7 +1675,7 @@ def scan_models_directory(
                         if not ch["valid"]:
                             continue
                     elif item["category"] == "diffusion_models":
-                        h = inspect_safetensors_header(p, gpu_cc=gpu_cc)
+                        h = inspect_safetensors_header(p, gpu_cc=gpu_cc, tela_version=tela_version)
                         if not h["is_tela_compatible"]:
                             continue
                     elif item["category"] == "text_encoders":
@@ -1685,15 +1711,14 @@ def scan_models_directory(
     # 2. Scan diffusion_models across roots recursively (no hardlink flattening required)
     seen_dit: set[str] = set()
     for root, is_fb in search_roots:
-        dit_dir = root / "diffusion_models"
-        for p in _root_cat_files(root, "diffusion_models"):
+        for dit_dir, p in ((root / folder, f) for folder in ("diffusion_models", "unet", "checkpoints") for f in _root_cat_files(root, folder)):
             key_name = p.name.lower()
             if key_name in seen_dit or p.stat().st_size < 10 * 1024 * 1024:
                 continue
-            h = inspect_safetensors_header(p, gpu_cc=gpu_cc)
+            h = inspect_safetensors_header(p, gpu_cc=gpu_cc, tela_version=tela_version)
             if not h.get("is_h3_family", False):
                 continue
-            rel_name = p.name if p.parent == dit_dir else str(p.relative_to(dit_dir)).replace("\\", "/")
+            rel_name = p.name if p.parent in (root, dit_dir) else str(p.relative_to(dit_dir)).replace("\\", "/")
             if "viggle" in key_name or "remake" in key_name:
                 role = "remake_edit" if "edit" in key_name else "remake_swap"
             elif "ref2va" in key_name or "singularity" in key_name or "omniref" in key_name or "fasth3" in key_name:
@@ -1736,7 +1761,7 @@ def scan_models_directory(
     for root, is_fb in search_roots:
         lora_dir = root / "loras"
         for p in _root_cat_files(root, "loras"):
-            rel_name = str(p.relative_to(lora_dir)).replace("\\", "/")
+            rel_name = p.name if p.parent == root else str(p.relative_to(lora_dir)).replace("\\", "/")
             dedupe_key = rel_name.lower() if p.name.lower() == "diffusion_pytorch_model.safetensors" else p.name.lower()
             if dedupe_key in seen_loras or p.stat().st_size <= 1024 * 1024:
                 continue
@@ -1800,7 +1825,7 @@ def scan_models_directory(
             th = inspect_text_encoder_header(p, gpu_cc=gpu_cc, allow_ampere_nvfp4=ampere_nvfp4_ok)
             if th["valid"]:
                 seen_te.add(te_key)
-                rel_te = p.name if p.parent == te_dir else str(p.relative_to(te_dir)).replace("\\", "/")
+                rel_te = p.name if p.parent in (root, te_dir) else str(p.relative_to(te_dir)).replace("\\", "/")
                 is_official = te_key in te_labels and te_key != "qwen3vl_32b_minimax_h3_nvfp4.safetensors"
                 result["available_text_encoders"].append({
                     "filename": rel_te,
@@ -1839,7 +1864,7 @@ def scan_models_directory(
             for p in cands:
                 if _read_safetensors_header(p)[0] is not None:
                     seen_vaes.add(fname)
-                    rel_vae = p.name if p.parent == vae_dir else str(p.relative_to(vae_dir)).replace("\\", "/")
+                    rel_vae = p.name if p.parent in (root, vae_dir) else str(p.relative_to(vae_dir)).replace("\\", "/")
                     result["available_image_vaes"].append({
                         "filename": rel_vae,
                         "abs_path": str(p),
@@ -1861,7 +1886,7 @@ def scan_models_directory(
                 uh = inspect_upscaler_header(p)
                 if not uh.get("is_upscaler"):
                     continue
-                rel_up = p.name if p.parent == cat_dir else str(p.relative_to(cat_dir)).replace("\\", "/")
+                rel_up = p.name if p.parent in (root, cat_dir) else str(p.relative_to(cat_dir)).replace("\\", "/")
                 rec = {
                     "filename": rel_up,
                     "abs_path": str(p),
@@ -1902,7 +1927,7 @@ def scan_models_directory(
                 continue
             if uv["valid"]:
                 seen_up_vaes.add(vkey)
-                rel_uv = p.name if p.parent == vae_dir else str(p.relative_to(vae_dir)).replace("\\", "/")
+                rel_uv = p.name if p.parent in (root, vae_dir) else str(p.relative_to(vae_dir)).replace("\\", "/")
                 result["available_upscaler_vaes"].append({
                     "filename": rel_uv,
                     "abs_path": str(p),
@@ -1923,7 +1948,7 @@ def scan_models_directory(
             lh = inspect_latent_upscaler_header(p)
             if not lh.get("is_latent_upscaler"):
                 continue
-            rel_lu = p.name if p.parent == lu_dir else str(p.relative_to(lu_dir)).replace("\\", "/")
+            rel_lu = p.name if p.parent in (root, lu_dir) else str(p.relative_to(lu_dir)).replace("\\", "/")
             if lh["valid"]:
                 seen_lu.add(lkey)
                 is_lms = "lms" in rel_lu.lower()
@@ -1959,7 +1984,7 @@ def scan_models_directory(
             ch = inspect_controlnet_header(p)
             if not ch.get("is_controlnet"):
                 continue
-            rel_cn = p.name if p.parent == mp_dir else str(p.relative_to(mp_dir)).replace("\\", "/")
+            rel_cn = p.name if p.parent in (root, mp_dir) else str(p.relative_to(mp_dir)).replace("\\", "/")
             if ch["valid"]:
                 seen_cn.add(ckey)
                 result["available_controlnets"].append({
@@ -1989,7 +2014,7 @@ def scan_models_directory(
         for folder in ("dials", "loras/dials"):
             d_dir = root / Path(folder)
             for p in _root_cat_files(root, folder):
-                rel_d = p.name if p.parent == d_dir else str(p.relative_to(d_dir)).replace("\\", "/")
+                rel_d = p.name if p.parent in (root, d_dir) else str(p.relative_to(d_dir)).replace("\\", "/")
                 dkey = rel_d.lower()
                 if dkey in seen_dials or p.stat().st_size < 16:
                     continue
@@ -2025,7 +2050,7 @@ def scan_models_directory(
     for root, is_fb in search_roots:
         rm_dir = root / "refmods"
         for p in _root_cat_files(root, "refmods"):
-            rel_rm = p.name if p.parent == rm_dir else str(p.relative_to(rm_dir)).replace("\\", "/")
+            rel_rm = p.name if p.parent in (root, rm_dir) else str(p.relative_to(rm_dir)).replace("\\", "/")
             rel_stem = rel_rm[:-len(".safetensors")] if rel_rm.lower().endswith(".safetensors") else p.stem
             rm_key = rel_stem.lower()
             if rm_key in seen_refmods:

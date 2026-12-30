@@ -165,3 +165,18 @@
   #mgrHwBox {grid-template-columns:minmax(0,1fr);}
   .mgr-hw-summary {padding:8px 0 0;border-inline-start:0;border-top:1px solid var(--line);}
 }
+
+/* Reserve the actual toolbar width when Canvas and the reference guide coexist. */
+@media (min-width:1221px) and (max-width:1740px) {
+  .topbar {grid-template-columns:minmax(0,1fr) auto max-content;gap:8px;padding-inline:12px}
+  .topbar .task-tab {padding-inline:8px;gap:5px;font-size:13px}
+  .topbar .top-r {gap:4px}
+  .topbar .top-r .btn {padding-inline:6px;font-size:12px;white-space:nowrap}
+  .topbar .mode-btn {padding-inline:6px;font-size:12px}
+}
+@media (max-width:1400px) {
+  .topbar #btnPromptGuideTop span {display:none}
+  .topbar .task-tab {padding-inline:6px}
+}
+#board29 {color-scheme:dark}
+#board29 textarea:-webkit-autofill {-webkit-text-fill-color:#eee;box-shadow:inset 0 0 0 1000px #2a3036}

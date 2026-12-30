@@ -107,7 +107,40 @@ def replace(origin, destination):
         temporary.unlink(missing_ok=True)
 
 
+def launch_linux():
+    import os, sys, subprocess, shlex
+    root = Path(__file__).resolve().parent
+    os.chdir(root)
+    base = Path(os.environ.get("TELA_ROOT") or root).expanduser().resolve()
+    supplied = os.environ.get("TELA_EXE") or os.environ.get("SKYHOWL_TELA_EXE")
+    choices = [Path(supplied).expanduser().resolve()] if supplied else [
+        d / p for d in (base,base/"tela-linux-x86_64-cu134",base/"tela-linux-x86_64-cu128")
+        for p in ("bin/tela","tela")]
+    exe = next((x for x in choices if x.is_file() and os.access(x,os.X_OK)),None)
+    if not exe:
+        sys.exit("Set TELA_EXE to your executable Linux tela binary")
+    os.environ["SKYHOWL_TELA_EXE"] = str(exe)
+    os.environ["LD_LIBRARY_PATH"] = ":".join(filter(None,[str(exe.parent),str(exe.parent.parent/"lib"),os.environ.get("LD_LIBRARY_PATH")]))
+    os.environ["PATH"] = str(exe.parent)+":"+os.environ["PATH"]
+    python = root/".venv/bin/python"
+    if not python.exists():
+        subprocess.check_call([sys.executable,"-m","venv",".venv"])
+    if not (root/".venv/.sts-ready").exists():
+        subprocess.check_call([str(python),"-m","pip","install","-r","requirements.txt"])
+        (root/".venv/.sts-ready").touch()
+    shortcut=root/"start-sts.sh"
+    if not shortcut.exists():
+        with shortcut.open("x") as f:
+            f.write('#!/bin/sh\ncd "$(dirname "$0")" || exit 1\nexport TELA_EXE='+shlex.quote(str(exe))+'\nexec python3 update_studio.py --linux\n')
+        shortcut.chmod(0o755)
+    os.execv(str(python),[str(python),"-m","uvicorn","studio.app:app","--host","127.0.0.1","--port","18774"])
+
+
 if __name__ == "__main__":
+    import sys
+    if sys.argv[1:] == ["--linux"] and sys.platform.startswith("linux"):
+        launch_linux()
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("installation", type=Path)
     args = parser.parse_args()
