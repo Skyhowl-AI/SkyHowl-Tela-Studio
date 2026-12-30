@@ -1,4 +1,4 @@
-﻿# SkyHowl Tela Studio v0.2.10 全环境自适应启动引导引擎 (UTF-8 with BOM)
+﻿# SkyHowl Tela Studio v0.2.11 全环境自适应启动引导引擎 (UTF-8 with BOM)
 $ErrorActionPreference = "Continue"
 $ProgressPreference = "SilentlyContinue"
 [Console]::InputEncoding = [System.Text.Encoding]::UTF8

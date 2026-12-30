@@ -1,4 +1,4 @@
-# SkyHowl Tela Studio 0.2.10
+# SkyHowl Tela Studio 0.2.11
 
 当前安装与引擎版本参见 README.md。以下为历史版本的开发记录。
 

@@ -1265,7 +1265,7 @@
   <div class="top-l">
     <img class="top-mark" src="/static/skyhowl-mark.svg?sts=2" alt="" width="60" height="36" />
     <div class="top-brand-row">
-      <span class="brand">SkyHowl Tela Studio <button type="button" class="ver-tag mono" id="verTag" title="检查版本更新与最佳兼容 Tela 引擎" onclick="openSoftwareUpdate()">v0.2.10</button></span>
+      <span class="brand">SkyHowl Tela Studio <button type="button" class="ver-tag mono" id="verTag" title="检查版本更新与最佳兼容 Tela 引擎" onclick="openSoftwareUpdate()">v0.2.11</button></span>
       <button type="button" class="upd-pill hidden" id="topUpdPill" onclick="openSoftwareUpdate()"></button>
     </div>
     <button class="gpu-chip" onclick="openModal('modelsModal')">
@@ -5328,7 +5328,7 @@ async function loadStatus() {
   try {
     appStatus = await apiJson('/api/status');
     if(typeof renderImageDeps==='function') renderImageDeps();
-    document.getElementById('verTag').textContent = 'v' + (appStatus.version || '0.2.10');
+    document.getElementById('verTag').textContent = 'v' + (appStatus.version || '0.2.11');
     document.getElementById('currentStsVersion').textContent = document.getElementById('verTag').textContent;
     document.getElementById('currentTelaVersion').textContent = appStatus.env?.doctor?.tela_version || '—';
     const wasBooted = !!window._booted;
@@ -13574,7 +13574,7 @@ function syncUpdateMetaFromStatus() {
     updateInfo = {
       ok: null,
       status: 'idle',
-      current_version: u.current_version || appStatus.version || '0.2.10',
+      current_version: u.current_version || appStatus.version || '0.2.11',
       latest_version: '',
       update_available: false,
       git_managed: !!u.git_managed,
@@ -14028,7 +14028,7 @@ async function launchBoard29(button){
       const info=await apiJson('/api/board/patch');
       if(info.active)await new Promise((ok,fail)=>{
         const script=document.createElement('script');
-        script.src='/static/canvas/0.2.10/active.js?t='+Date.now();
+        script.src='/static/canvas/0.2.11/active.js?t='+Date.now();
         script.onload=ok;script.onerror=fail;document.head.append(script)
       });
       window.boardLoaded29=true
@@ -14500,7 +14500,7 @@ studioNav.append(...['video','image','swap','upscale'].map(k=>studioEl('tab-'+k)
 </script>
 <dialog id="resDialog" data-i18n-skip style="width:min(430px,90vw);margin:auto;padding:24px;background:#19202b;color:#eef4ff;border:1px solid #465368;border-radius:16px;line-height:1.7;color-scheme:dark">
  <form method="dialog" style="float:right"><button class="btn btn-sm" aria-label="关闭">关闭</button></form>
- <strong style="font-size:17px">模型常驻 · 0.2.10</strong>
+ <strong style="font-size:17px">模型常驻 · 0.2.11</strong>
  <p id="resStatus" style="color:#7dddc1;margin:8px 0 16px"></p>
  <div style="margin-bottom:14px"><span id="resGpu">正在读取显存…</span>
 <progress id="resMeter" max="100" style="display:block;width:100%;height:9px;accent-color:#57d9bd"></progress>

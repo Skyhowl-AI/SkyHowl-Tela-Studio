@@ -36,46 +36,166 @@ def release_info(repo, tag=None):
     if tag is not None and not re.fullmatch(r'v\d+\.\d+\.\d+', tag):
         raise ValueError('无效的正式版本号')
     endpoint = f'tags/{tag}' if tag else 'latest'
-    response = requests.get(f'https://api.github.com/repos/{repo}/releases/{endpoint}', timeout=(5, 15), allow_redirects=False)
-    response.raise_for_status()
-    data = response.json()
+    url = f'https://api.github.com/repos/{repo}/releases/{endpoint}'
+    data = _retry(lambda _: _metadata(url), 90)
     version(data['tag_name'])
     if data.get('draft') or data.get('prerelease'):
         raise ValueError('仅支持正式发布版本')
     return data
 
 
-def download(url, destination, limit, progress=None, deadline_seconds=180):
-    # Only GitHub release assets and its download CDN, checked at every redirect.
+_RETRYABLE = (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError)
+_TEMPORARY = {408, 429, 500, 502, 503, 504}
+
+
+def _retry(operation, seconds, notify=None, cancelled=None):
+    deadline = time.monotonic() + seconds
+    for attempt in range(5):
+        if cancelled and cancelled():
+            raise RuntimeError('已取消引擎更新')
+        if time.monotonic() >= deadline:
+            raise TimeoutError('下载超时，请重试')
+        try:
+            return operation(deadline)
+        except requests.exceptions.SSLError:
+            raise
+        except (*_RETRYABLE, requests.HTTPError) as exc:
+            delay = 2 ** attempt
+            if isinstance(exc, requests.HTTPError):
+                response = exc.response
+                if response is None or response.status_code not in _TEMPORARY:
+                    raise
+                hint = response.headers.get('Retry-After', '')
+                if hint:
+                    if not hint.isdecimal() or int(hint) > 60:
+                        raise
+                    delay = max(delay, int(hint))
+            if attempt == 4 or time.monotonic() + delay >= deadline:
+                raise
+            if notify:
+                notify(f'网络中断，{delay} 秒后重试（{attempt+1}/4）')
+            for _ in range(delay * 4):
+                if cancelled and cancelled():
+                    raise RuntimeError('已取消引擎更新')
+                time.sleep(.25)
+
+
+def _metadata(url):
+    with requests.get(url, timeout=(5, 15), allow_redirects=False) as response:
+        response.raise_for_status()
+        if response.status_code != 200:
+            raise ValueError('发布信息响应异常')
+        return response.json()
+
+
+def _transfer(origin, path, limit, progress, deadline, expected, notify):
+    offset = path.stat().st_size if path.exists() else 0
+    if offset > (expected or limit):
+        path.unlink()
+        offset = 0
+    url = origin
+    headers = {'Accept': 'application/octet-stream', 'Accept-Encoding': 'identity'}
+    if offset:
+        headers['Range'] = f'bytes={offset}-'
     for _ in range(6):
         parsed = urlparse(url)
         if parsed.scheme != 'https' or parsed.username or parsed.password or parsed.port not in (None, 443) or parsed.hostname not in {'api.github.com', 'github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com'}:
             raise ValueError('更新下载地址不受信任')
-        with requests.get(url, headers={'Accept': 'application/octet-stream'}, stream=True, timeout=(8, 30), allow_redirects=False) as response:
-            if response.status_code in (301, 302, 303, 307, 308):
-                url = response.headers['Location']
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError('下载超时，请重试')
+        with requests.get(url, headers=headers, stream=True, timeout=(min(8, remaining), min(30, remaining)), allow_redirects=False) as response:
+            status = response.status_code
+            if status in (301, 302, 303, 307, 308):
+                url = response.headers.get('Location', '')
                 continue
+            if status == 416 and offset:
+                path.unlink()
+                raise requests.ConnectionError('断点失效')
             response.raise_for_status()
-            total = int(response.headers.get('Content-Length') or 0)
-            if total > limit:
-                raise ValueError('更新文件过大')
-            size = 0
-            started = time.monotonic()
-            with Path(destination).open('wb') as target:
+            if response.headers.get('Content-Encoding', 'identity').lower() != 'identity':
+                raise ValueError('更新包编码异常')
+            length = int(response.headers.get('Content-Length', 0))
+            if status == 206:
+                match = re.fullmatch(r'bytes (\d+)-(\d+)/(\d+)', response.headers.get('Content-Range', ''))
+                if not match or not offset:
+                    raise ValueError('续传响应格式错误')
+                start, end, total = map(int, match.groups())
+                if start != offset or end != total-1 or start > end or (length and length != total-start):
+                    path.unlink()
+                    raise requests.ConnectionError('续传范围无效')
+                if notify:
+                    notify(f'正在从 {offset} 字节处续传')
+            elif status == 200:
+                if offset and notify:
+                    notify('服务器未接受断点，重新下载')
+                offset = 0
+                total = length
+            else:
+                raise ValueError('更新服务器响应异常')
+            if total < 0 or total > limit or (expected and total and total != expected):
+                raise ValueError('更新文件大小异常')
+            total = total or expected or 0
+            size = offset
+            with path.open('ab' if offset else 'wb') as target:
                 for chunk in response.iter_content(65536):
-                    if time.monotonic() - started > deadline_seconds:
+                    if time.monotonic() >= deadline:
                         raise TimeoutError('下载超时，请重试')
                     size += len(chunk)
-                    if size > limit:
+                    if size > (total or limit):
                         raise ValueError('更新文件过大')
                     target.write(chunk)
                     if progress:
                         progress(size, total)
+            if not size or (total and size != total):
+                raise requests.ConnectionError('下载不完整')
             return
     raise ValueError('下载重定向次数过多')
 
 
-def stage_release(repo, current, work, progress):
+def download(url, destination, limit, progress=None, deadline_seconds=180, *,
+             digest=None, cache=None, expected=None, notify=None, cancelled=None):
+    destination = Path(destination)
+    if expected is not None and (type(expected) is not int or not 0 < expected <= limit):
+        raise ValueError('无效的附件大小')
+    if digest is not None and not re.fullmatch('[0-9a-f]{64}', digest):
+        raise ValueError('无效的附件校验值')
+    # Only a verified content identity may be resumed across application restarts.
+    if digest:
+        directory = Path(cache) if cache else destination.parent
+        directory.mkdir(parents=True, exist_ok=True)
+        part = directory / (digest + '.part')
+    else:
+        part = destination.with_name(destination.name + '.part')
+    if part.is_symlink() or (part.exists() and (not part.is_file() or part.stat().st_nlink != 1)):
+        raise ValueError('无效的下载缓存路径')
+    if not digest:
+        part.unlink(missing_ok=True)
+
+    def attempt(deadline):
+        if not digest:
+            part.unlink(missing_ok=True)
+        if not (digest and expected and part.exists() and part.stat().st_size == expected):
+            _transfer(url, part, limit, progress, deadline, expected, notify)
+        if digest:
+            checksum = hashlib.sha256()
+            with part.open('rb') as stream:
+                for chunk in iter(lambda: stream.read(1024*1024), b''):
+                    checksum.update(chunk)
+            if checksum.hexdigest() != digest:
+                part.unlink()
+                raise ValueError('更新包 SHA-256 不匹配，已清除损坏缓存')
+        if cancelled and cancelled():
+            raise RuntimeError('已取消引擎更新')
+        part.replace(destination)
+    try:
+        _retry(attempt, deadline_seconds, notify, cancelled)
+    finally:
+        if not digest:
+            part.unlink(missing_ok=True)
+
+
+def stage_release(repo, current, work, progress, *, cache=None, notify=None):
     release = release_info(repo)
     tag = release['tag_name']
     if version(tag) <= version(current):
@@ -94,10 +214,11 @@ def stage_release(repo, current, work, progress):
             raise ValueError('GitHub 资产编号不正确')
         return f'https://api.github.com/repos/{repo}/releases/assets/{asset_id}'
     download(asset_url(name + '.sha256'), checksum, 4096)
-    download(asset_url(name), archive, MAX_ARCHIVE, progress)
     check = checksum.read_text('utf8').strip().split()
     if len(check) != 2 or check[1].lstrip('*') != name or not re.fullmatch(r'[a-fA-F0-9]{64}', check[0]):
         raise ValueError('校验文件格式不正确')
+    download(asset_url(name), archive, MAX_ARCHIVE, progress, digest=check[0].lower(),
+             cache=cache or work.parent / 'sts-update-cache', expected=assets[name].get('size'), notify=notify)
     if hashlib.sha256(archive.read_bytes()).hexdigest() != check[0].lower():
         raise ValueError('下载校验失败，旧版未改动')
     source = unpack(archive, work / 'source', number)

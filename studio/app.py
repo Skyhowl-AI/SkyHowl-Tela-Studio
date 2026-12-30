@@ -114,7 +114,7 @@ from studio.mcp_server import (
     resolve_opaque_media_id,
 )
 
-STUDIO_VERSION = "0.2.10"
+STUDIO_VERSION = "0.2.11"
 APP_NAME = "SkyHowl Tela Studio"
 RECOMMENDED_TELA_VERSION = "0.5.1"
 BEST_TELA_VERSION = "0.5.26"
@@ -11029,16 +11029,12 @@ def api_studio_update() -> dict[str, Any]:
     if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", repo):
         return {"state": "unconfigured", "current": STUDIO_VERSION}
     try:
-        response = requests.get(
-            f"https://api.github.com/repos/{repo}/releases/latest",
-            headers={"Accept": "application/vnd.github+json"},
-            timeout=(3, 5),
-            allow_redirects=False,
-        )
-        if response.status_code == 404:
-            return {"state": "unavailable", "current": STUDIO_VERSION}
-        response.raise_for_status()
-        release = response.json()
+        try:
+            release = auto_update.release_info(repo)
+        except requests.HTTPError as error:
+            if error.response is not None and error.response.status_code == 404:
+                return {"state": "unavailable", "current": STUDIO_VERSION}
+            raise
         latest = release["tag_name"]
         current = release_version(STUDIO_VERSION)
         if release_version(latest) <= current:
@@ -11048,7 +11044,7 @@ def api_studio_update() -> dict[str, Any]:
             "notes": str(release.get("body") or "")[:4000],
             "url": f"https://github.com/{repo}/releases/tag/{latest}",
         }
-    except (requests.RequestException, ValueError, KeyError, TypeError):
+    except (requests.RequestException, TimeoutError, ValueError, KeyError, TypeError):
         return {"state": "error", "current": STUDIO_VERSION}
 
 
@@ -11147,7 +11143,10 @@ def _prepare_studio_update(token):
             if now - last_progress[0] > .4:
                 auto_update.write_status(UPDATE_STATE, phase="downloading", message="正在下载更新…", downloaded=size, total=total, job=token)
                 last_progress[0] = now
-        target, source = auto_update.stage_release(repo, STUDIO_VERSION, work, progress)
+        def notify(message):
+            auto_update.write_status(UPDATE_STATE, phase="downloading", message=message, job=token)
+        target, source = auto_update.stage_release(repo, STUDIO_VERSION, work, progress,
+                                                   cache=ROOT_DIR / "sts-update-cache", notify=notify)
         # Run our current, trusted worker outside the installation being replaced.
         shutil.copy2(STUDIO_DIR / "auto_update.py", work / "worker.py")
         shutil.copy2(ROOT_DIR / "update_studio.py", work / "update_studio.py")

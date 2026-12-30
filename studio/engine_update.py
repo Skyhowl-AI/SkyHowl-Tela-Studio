@@ -8,6 +8,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import time
 from zipfile import ZipFile
 from studio.auto_update import download, version
 
@@ -116,6 +117,23 @@ def _matching_digest(path, digest):
     return digest == "sha256:" + checksum.hexdigest()
 
 
+def _activate_directory(stage, final, log, cancelled):
+    # Windows can keep the freshly probed executable locked briefly.
+    for delay in (.25, .5, 1, 2, 4, None):
+        if cancelled():
+            raise RuntimeError('已取消引擎更新')
+        if final.exists():
+            raise ValueError('引擎目标目录已存在')
+        try:
+            stage.rename(final)
+            return
+        except PermissionError as error:
+            if delay is None or getattr(error, 'winerror', None) not in (5, 32, 33):
+                raise
+            log(f'引擎目录暂时无法移动，{delay} 秒后重试')
+            time.sleep(delay)
+
+
 def install(root, current, models, device, log, cancelled, *, release, driver):
     tag = release['tag_name']
     if version(tag) <= version(current):
@@ -150,7 +168,9 @@ def install(root, current, models, device, log, cancelled, *, release, driver):
             partial = work / "engine.zip"
             log(f'正在下载官方 Tela {tag} {build}（驱动 {driver or "未识别"}）')
             download(f'https://api.github.com/repos/{REPO}/releases/assets/{int(asset["id"])}',
-                     partial, 2 * 1024**3, progress, deadline_seconds=1800)
+                     partial, 2 * 1024**3, progress, deadline_seconds=1800,
+                     digest=digest[7:], cache=cache, expected=asset.get('size'),
+                     notify=log, cancelled=cancelled)
             if not _matching_digest(partial, digest):
                 raise ValueError('Tela 更新包 SHA-256 不匹配')
             partial.replace(archive)
@@ -190,7 +210,7 @@ def install(root, current, models, device, log, cancelled, *, release, driver):
         check_doctor(probe, log)
         if cancelled():
             raise RuntimeError('已取消引擎更新')
-        exe.parent.parent.rename(final)
+        _activate_directory(exe.parent.parent, final, log, cancelled)
         marker = root / 'tela_engine.txt'
         temporary = marker.with_suffix('.tmp')
         temporary.write_text(tag, encoding='ascii')

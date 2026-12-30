@@ -1,10 +1,16 @@
-# SkyHowl Tela Studio v0.2.10
+# SkyHowl Tela Studio v0.2.11
 
 [中文](./README.md)
 
 SkyHowl Tela Studio is a Windows workspace for running MiniMax H3 locally. Generate videos with sound from text, images, multiple references, or first and last frames. Replace characters in footage, generate high-resolution stills, and reuse settings from the gallery.
 
 SkyHowl provides the interface for configuring inputs, managing models, and monitoring jobs. It calls the [Tela engine](https://github.com/sfumato-ai/tela) to run inference on your NVIDIA GPU. The GitHub ZIP contains Studio. Set up the Tela engine, CUDA runtime, FFmpeg, and model weights separately.
+
+## What's new in v0.2.11
+
+- Studio and official Tela ZIP downloads resume after interruptions. Temporary failures get up to four retries, normally after 1, 2, 4 and 8 seconds. Click Update again after connectivity returns to resume matching partial files.
+- If the server ignores Range, downloading restarts from zero. SHA-256 validation precedes installation. A failed check discards the corrupted partial. If only Tela failed, click Update again.
+- Partial files live in sts-update-cache and engines/update-cache. This applies once this updater is running, not to the initial download by an older version or to model downloads.
 
 ## What's new in v0.2.10
 
@@ -45,7 +51,7 @@ Recommended engine [Tela v0.5.26](https://github.com/sfumato-ai/tela/releases/ta
 2. Extract the official Tela Windows archive using the fresh-install instructions below. Use an FFmpeg build with `libx264`.
 3. Launch **启动 SkyHowl Tela.cmd**. Keep the background console open while using the app.
 4. Open **Model Manager** to select existing ComfyUI models or download the required H3 weights.
-5. **Upgrading from v0.2.5 or earlier to v0.2.10**. Close STS, extract the new release ZIP, and run its `Update SkyHowl.cmd`. Select the existing installation directory or its `app` subfolder for an organized installation. Install the appropriate weights to use SelfLift and RelayVSR 4×. Keep using Tela v0.5.26 if it is already installed.
+5. **Upgrading from v0.2.5 or earlier to v0.2.11**. Close STS, extract the new release ZIP, and run its `Update SkyHowl.cmd`. Select the existing installation directory or its `app` subfolder for an organized installation. Install the appropriate weights to use SelfLift and RelayVSR 4×. Keep using Tela v0.5.26 if it is already installed.
 
 ### Directory layout
 

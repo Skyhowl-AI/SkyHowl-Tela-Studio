@@ -563,7 +563,7 @@ class AntiRepetitionAndReleaseV041Tests(unittest.TestCase):
         self.assertIn("多出窗口将复用原提示词", joined)
 
         root = Path(__file__).resolve().parents[1]
-        self.assertEqual(studio_app.STUDIO_VERSION, "0.2.10")
+        self.assertEqual(studio_app.STUDIO_VERSION, "0.2.11")
         self.assertEqual(studio_app.RECOMMENDED_TELA_VERSION, "0.5.1")
         self.assertEqual(studio_app.BEST_TELA_VERSION, "0.5.26")
         bat_txt = (root / "启动 SkyHowl Tela.cmd").read_text(encoding="utf-8")
@@ -571,7 +571,7 @@ class AntiRepetitionAndReleaseV041Tests(unittest.TestCase):
         self.assertIn(studio_app.STUDIO_VERSION, bat_txt)
         for loc in ("en.json", "zh-CN.json", "zh-TW.json"):
             data = json.loads((root / "studio/static/locales" / loc).read_text(encoding="utf-8"))
-            self.assertIn("v0.2.10", data["bootstrap.title"], loc)
+            self.assertIn("v0.2.11", data["bootstrap.title"], loc)
 
     def test_storyboard_shots_first_last_frame_refmod_and_ref_mutex(self):
         norm, errs = studio_app._normalize_shots_payload([
